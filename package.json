@@ -1,0 +1,21 @@
+{
+  "name": "ace-malinois",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ACE: Malinois — HTML5 2.5D sheep-herding game",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "serve": "node tools/serve.mjs 8080",
+    "build:site": "node tools/build-site.mjs",
+    "test:sim": "node tests/sim.test.mjs",
+    "test:render": "node tests/render.test.mjs",
+    "lint": "eslint src tests tools --max-warnings 0",
+    "lint:fix": "eslint src tests tools --fix",
+    "check": "npm run lint && npm run test:sim && npm run test:render"
+  },
+  "devDependencies": {
+    "eslint": "^10.17.0",
+    "globals": "^17.0.0"
+  }
+}

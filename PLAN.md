@@ -255,3 +255,161 @@ against limits 90 / 150 / 180 / 280 / 200.
 6. perspective-correct animated billboards + variants + non-mirrored seamless tiles ✅
 7. Malinois dog art, 6-frame strips, side-profile view, flicker-free animation
    (crossfade + eased gait + view hysteresis) ✅
+8. living world: idle repertoire, 8 directions, sheep heads, ambient critters,
+   seeded terrain generator, endless play (v2 — see §10)
+
+## 10. Living world plan (v2)
+
+### 10.0 Issue log
+
+| # | Issue | Fix |
+| --- | --- | --- |
+| I-1 | Malinois only ever shows the run cycle — no waiting pose, no sitting, no
+  looking around | idle pose repertoire + FSM (§10.2) |
+| I-2 | Malinois has only front/back/side: a 90° sector snap, turning pops | 8 heading
+  sectors from 5 mirrored sheets (§10.1) |
+| I-3 | Sheep heads read as a beak/trunk blob, not a sheep face | all sheep sheets
+  regenerated with a proper dark muzzle, nostrils, eyes and ears (§10.6) |
+| I-4 | Sheep have no idle repertoire (no grazing, chewing, resting) | sheep FSM
+  (§10.2) |
+| I-5 | Nothing ambient or funny on the field | birds, mice, butterflies, quips
+  (§10.3) |
+| I-6 | Five hand-authored levels and then nothing | seeded terrain generator +
+  endless play with `?seed=` (§10.4) |
+
+Key quality bars: **smooth** (no popping, no ghosting, no frame jump on pose
+change), **life-like** (animals do believable things when nothing happens),
+**funny** (jokes in the art, the quips and the ambient critters).
+
+### 10.1 Direction system: 8 headings, 5 mirrored sheets, hysteresis
+
+Sector `k = round(h / (π/4)) mod 8`. Per sector: one sheet plus a mirror flag.
+
+| k | heading | sheet | flip | reads as |
+| --- | --- | --- | --- | --- |
+| 0 | 0 | `side` | no | profile, running right |
+| 1 | π/4 | `fq` | no | front-quarter, down-right |
+| 2 | π/2 | `front` | no | head-on, toward the viewer |
+| 3 | 3π/4 | `fq` | yes | front-quarter, down-left |
+| 4 | π | `side` | yes | profile, running left |
+| 5 | 5π/4 | `bq` | yes | back-quarter, up-left |
+| 6 | 3π/2 | `back` | no | straight from behind |
+| 7 | 7π/4 | `bq` | no | back-quarter, up-right |
+
+Five sheets per pose per animal; mirroring yields the other four directions.
+
+Smoothness rules:
+
+* 45° sectors instead of 90° → half the snap distance per view change.
+* Hysteresis: the sector only switches once the heading clears the boundary by
+  `VIEW_MARGIN` (0.18 rad), so boids heading noise cannot strobe the sheet.
+* The flip flag flips only past `FLIP_MARGIN` at the mirror axis, and always
+  re-derives on a sector change (a mirrored sheet switching sectors is coherent).
+* No cross-dissolve between views or frames — that ghosted double exposures
+  (measured in v1). One clean frame per interval, hard switch with hysteresis.
+* A pose change never resets the gait phase: the phase is continuous and an
+  idle pose eases onto its own frame, so the silhouette never jumps.
+* Poses are chosen per entity and *held* for seconds with a seeded dwell time:
+  the animal commits to what it is doing, like a real one.
+
+### 10.2 Pose repertoire (pure, seeded, headless-testable)
+
+`src/anim/life.js` — no DOM, no canvas, `update(dt, speed, events)` → pose name.
+Deterministic per entity seed, so tests can assert the repertoire is reached.
+
+Dog sheets: `run` (side/fq/front/bq/back, 6 frames), `sit` (side/fq/front, 4),
+`look` (side/fq, 4), `lie` (side/fq, 4), `sleep` (side/fq, 4, breathing +
+twitching paws), `scratch` (side, 4), `sniff` (side/fq, 4), `bark` (side/fq, 3).
+
+Dog transitions:
+
+```
+moving ──speed>MOVE_ON──▶ run ──speed<MOVE_OFF for SETTLE──▶ stand
+stand  ──1.5-3.0s──▶ sit | sniff | look
+sit    ──4-9s────▶ look (2-4s) | lie (6-14s) | scratch (2-3s, rare)
+lie    ──4-8s────▶ sleep
+sleep  ──until disturbed──▶ stand
+bark event ──0.45s──▶ bark (overrides, returns to previous pose)
+```
+
+Sheep sheets: `run` (5 views, 6 frames), `graze` (side/fq/front, 4), `look`
+(side/fq, 4), `lie` (side/fq, 4).
+
+Sheep transitions: `run` while speed > threshold or panic > 0; otherwise a
+per-sheep dwell timer drives `graze` (head down, chewing) → `look` (head up,
+chewing, ears flick) → `lie` (rest) → back to `graze`. Lying sheep stand up when
+the dog comes near or a neighbour bolts. Sheep keep their dwell timers staggered
+by their id, so a quiet flock is never in lockstep.
+
+### 10.3 Ambient life and jokes
+
+* **Birds**: a small flock flies across the world overhead on a schedule; a bark
+  flushes them (they burst upward and away) and they re-settle later.
+* **Ground birds**: peck near the flock, take off when the dog closes in.
+* **Mice**: scurry along fence/rock lines, dive into a hole when the dog is
+  close, pop back out after a while.
+* **Butterflies**: flutter over the meadow decor, purely visual.
+* **Quips**: a short line under the HUD on events — first bark, flock in the pen,
+  a stray, dog idling too long, level cleared — each with its own cooldown so it
+  stays a joke instead of noise.
+
+### 10.4 Seeded terrain generator + endless play
+
+`src/sim/generator.js`: `generateLevel(seed, index)` returns a level object with
+exactly the shape of the hand-authored `LEVELS` entries, so `createWorld`,
+`Game`, the renderer and the tests need no new code path.
+
+* Deterministic PRNG seeded from `seed ^ index * 0x9e3779b1`.
+* Picks world size, flock clusters + counts, pen rect + gate side, obstacle
+  fields (tree clumps, rock ridges, scattered debris), optional mud ponds and
+  wind, `requiredPct` and the time budget — all scaled with `index`.
+* **Fairness by construction**: the flock→gate corridor is reserved (rejection
+  sampling), the pen has a clear apron, and a flood fill confirms the gate is
+  reachable on the obstacle grid; a bad draw re-rolls with the next sub-seed, so
+  the function is still deterministic per (seed, index).
+* Levels 1-5 stay hand-authored. Index ≥ 6 comes from the generator; the HUD
+  shows `Endless` and the seed. `?seed=1234` replays a generated run.
+
+### 10.5 Art pipeline (v2)
+
+* Naming: `assets/raw/<species>_<pose>_<view>_sheet.png` →
+  `assets/sprites/<species>_<pose>_<view>.png`; sheep coats are graded copies
+  (`sheep_grey_*`, `sheep_brown_*`) of the same sheets so all coats share
+  geometry and animation.
+* `tools/process_sprites.py` becomes manifest-driven: per sheet the expected
+  frame count (6 for locomotion, 4 for idle poses, 3 for bark, 4 for ambient)
+  and the cell height; a sheet that does not slice into exactly that many frames
+  fails loudly.
+* The v1 sheets are kept in `assets/raw/v1_backup/` (untracked).
+
+### 10.6 Validation (v2 additions)
+
+Headless (`tests/sim.test.mjs`):
+
+* direction table: every 45° heading → (sheet, flip); mirror symmetry.
+* life FSM: an undisturbed dog reaches `sit`, `look`, `lie`, `sleep`, `scratch`,
+  `sniff`; moving cancels back to `run`; the bark event yields `bark`; sheep
+  reach `graze`, `look`, `lie`; same seed → same sequence.
+* generator: same seed → identical level; different seeds differ; 20 generated
+  levels all have a reachable gate, no obstacle inside the pen or the reserved
+  corridor, flock start free, sane required/time; an autopilot clears one.
+
+Browser (`tests/render.test.mjs`):
+
+* every pose/ambient sheet is in the manifest and loaded.
+* 8-sector view selection: each sector picks the expected sheet + flip, and a
+  heading wobbling across a boundary switches at most once.
+* the dog changes pose on its own while the player is idle; sheep graze.
+* ambient critters exist, move, and are flushed by a bark.
+* a generated (index ≥ 6) level boots and renders; `?seed=` reproduces it.
+* screenshots: desktop gameplay, pen, dog sleeping, sheep grazing, birds, mobile.
+
+### 10.7 Execution order (todos)
+
+1. generate + process all sheets (dog 5 views × poses, sheep 5 views × poses,
+   ambient critters), sheep heads fixed
+2. renderer: 8-sector direction table, pose sheets, pose switching
+3. `src/anim/life.js`: dog + sheep FSM, wired into the renderer
+4. ambient life + quips
+5. seeded generator + endless play + `?seed=`
+6. tests, screenshots, PLAN/README, PR → CI → merge to `main` (Pages deploy)

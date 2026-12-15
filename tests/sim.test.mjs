@@ -7,7 +7,6 @@ import assert from 'node:assert/strict';
 import { Game, STATUS } from '../src/sim/game.js';
 import { LEVELS } from '../src/sim/levels.js';
 import { computeAutoInput, computeDrivePoint } from '../src/sim/herd.js';
-import { computeMetrics } from '../src/sim/metrics.js';
 import { makeRng } from '../src/core/vec2.js';
 import { createWorld, inPen, penCentre } from '../src/sim/world.js';
 import { makeParams } from '../src/sim/params.js';
@@ -45,7 +44,7 @@ function rig({ level = LEVELS[0], seed = 99, params = {} } = {}) {
   return { rng, world, p, sheep, dog, state };
 }
 
-function step(state, n, input) {
+function step(state, n, _input) {
   for (let i = 0; i < n; i++) {
     state.world.time += DT;
     // dog kinematics without input bias unless provided
@@ -76,7 +75,7 @@ test('stability: 30 s of flocking produces no NaN and stays in bounds', () => {
 // ------------------------------------------------------------- fear response
 test('fear: sheep inside R_D are pushed away, sheep outside are unaffected', () => {
   const level = { ...LEVELS[0], obstacles: [], pen: { x: 5000, y: 5000, w: 10, h: 10 } };
-  const { world, p, sheep, dog, state } = rig({ level, params: { noise: 0 } });
+  const { p, sheep, dog, state } = rig({ level, params: { noise: 0 } });
   // one sheep 50 units from the dog, one 400 units away
   const near = createSheep(dog.x + 50, dog.y, makeRng(1), Math.PI);
   const far = createSheep(dog.x + 400, dog.y + 300, makeRng(2), 0);
@@ -111,7 +110,7 @@ test('fear: 12 sheep within R_D all move away from the dog', () => {
 test('bark: larger displacement than no-bark, and cooldown blocks re-bark', () => {
   function measure(useBark) {
     const level = { ...LEVELS[0], obstacles: [], pen: { x: 5000, y: 5000, w: 10, h: 10 } };
-    const { sheep, dog, state, rng } = rig({ level, params: { noise: 0 }, seed: 4242 });
+    const { sheep, dog, state } = rig({ level, params: { noise: 0 }, seed: 4242 });
     const r2 = makeRng(4242);
     // ring of sheep at ~ 1.6 * fearRadius: outside base radius, inside bark radius
     for (let i = 0; i < 16; i++) {
@@ -186,7 +185,7 @@ test('metrics: collide-free pressure keeps sheep from stacking', () => {
 // --------------------------------------------------------------- fence/gate
 test('fence: sheep cannot pass the pen wall except through the gate', () => {
   const level = LEVELS[0];
-  const { world, p, sheep, dog, state } = rig({ level, params: { noise: 0 } });
+  const { world, sheep, state } = rig({ level, params: { noise: 0 } });
   // sheep right next to the pen's top wall, pushing down into the pen
   const pen = world.pen;
   const s = createSheep(pen.x + pen.w * 0.75, pen.y - 24, makeRng(3), Math.PI / 2);
@@ -262,7 +261,7 @@ test('solvability: paper Pdrive autopilot wins every level (seeds 2024, 7)', () 
         status: g.status,
         inPen: g.metrics.inPen,
         required: g.required,
-        time: +g.time.toFixed(1),
+        time: Number(g.time.toFixed(1)),
         limit: g.level.time,
         ms: Date.now() - t0,
       });

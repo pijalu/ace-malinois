@@ -37,7 +37,7 @@ export class Game {
 
     this.sheep = [];
     for (const c of level.clusters) {
-      spawnCluster(this.sheep, c.x, c.y, c.r, c.n, this.rng, this.world);
+      spawnCluster(this.sheep, c, this.rng, this.world);
     }
     this.dog = createDog(level.dogStart.x, level.dogStart.y);
     this.dog.cooldownMax = this.params.barkCooldown;
@@ -76,18 +76,26 @@ export class Game {
   update(dt, input = {}) {
     if (this.status !== STATUS.PLAYING) {
       // Keep the dog responsive on the ready/lost screens but freeze the clock.
-      if (this.status === STATUS.READY && input) {
-        stepDog(this.dog, this.world, this.params, dt, input);
-        if (this.dog.barkJustFired) this.stats.barks++;
-        stepFlock(this.flockState, dt);
-      }
+      if (this.status === STATUS.READY) this.stepIdle(dt, input);
       return this;
     }
-
     this.world.time += dt;
     this.time += dt;
     this.timeLeft = Math.max(0, this.level.time - this.time);
+    this.stepDogAndFlock(dt, input);
+    this.stepOutcome(dt);
+    return this;
+  }
 
+  /** Ready screen: the animals keep moving, the clock does not run. */
+  stepIdle(dt, input) {
+    stepDog(this.dog, this.world, this.params, dt, input);
+    if (this.dog.barkJustFired) this.stats.barks++;
+    stepFlock(this.flockState, dt);
+  }
+
+  /** One playing step: dog, flock, metrics and stats. */
+  stepDogAndFlock(dt, input) {
     const prevX = this.dog.x;
     const prevY = this.dog.y;
     stepDog(this.dog, this.world, this.params, dt, input);
@@ -103,8 +111,10 @@ export class Game {
     let peakPanic = 0;
     for (const s of this.sheep) if (s.panic > peakPanic) peakPanic = s.panic;
     this.stats.peakPanic = Math.max(this.stats.peakPanic, peakPanic);
+  }
 
-    // Win: required sheep inside the pen, held for holdTime seconds.
+  /** Win when the required sheep are held in the pen; lose when the clock runs out. */
+  stepOutcome(dt) {
     if (this.metrics.inPen >= this.required) {
       this.holdTimer += dt;
       if (this.holdTimer >= this.params.holdTime) {
@@ -114,12 +124,10 @@ export class Game {
     } else {
       this.holdTimer = 0;
     }
-
     if (this.status === STATUS.PLAYING && this.timeLeft <= 0) {
       this.status = STATUS.LOST;
       this.events.push({ type: 'lost' });
     }
-    return this;
   }
 
   /** Snapshot for HUD / tests. */

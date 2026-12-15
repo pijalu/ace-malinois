@@ -19,7 +19,8 @@ export function createSheep(x, y, rng, heading) {
 }
 
 /** Scatter a flock around a cluster centre. */
-export function spawnCluster(list, cx, cy, radius, count, rng, world) {
+export function spawnCluster(list, cluster, rng, world) {
+  const { x: cx, y: cy, r: radius, n: count } = cluster;
   let placed = 0;
   let guard = 0;
   while (placed < count && guard < count * 200) {

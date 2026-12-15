@@ -39,7 +39,10 @@ async function test(name, fn) {
   }
 }
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const sleep = (ms) =>
+  new Promise((r) => {
+    setTimeout(r, ms);
+  });
 const assert = (cond, msg) => {
   if (!cond) throw new Error(msg);
 };
@@ -384,7 +387,9 @@ async function main() {
     } catch {
       /* session may already be gone */
     }
-    await new Promise((r) => server.close(r));
+    await new Promise((r) => {
+      server.close(r);
+    });
   }
 
   console.log(`\n${passed} passed, ${failures.length} failed`);

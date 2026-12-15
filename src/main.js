@@ -30,7 +30,7 @@ const hud = new HUD();
 const audio = new Audio();
 
 let game = null;
-let progress = loadProgress();
+const progress = loadProgress();
 let accumulator = 0;
 let lastFrame = performance.now();
 
@@ -89,25 +89,38 @@ function setScreen(name) {
   }
 }
 
+/** Simple action dispatch: everything that is not `play-*` or `pause`. */
+const ACTIONS = {
+  levels: () => setScreen('levels'),
+  title: () => setScreen('title'),
+  bark: () => input.requestBark(),
+  metrics: () => {
+    state.showMetrics = !state.showMetrics;
+  },
+  resume: () => resume(),
+  replay: () => startLevel(state.levelIndex),
+  next: () => startLevel(Math.min(LEVELS.length - 1, state.levelIndex + 1)),
+};
+
 function onAction(action) {
   audio.unlock();
   audio.click();
-  if (action === 'levels') return setScreen('levels');
-  if (action === 'title') return setScreen('title');
-  if (action === 'bark') return input.requestBark();
-  if (action === 'metrics') {
-    state.showMetrics = !state.showMetrics;
+  if (action.startsWith('play-')) {
+    startLevel(Number(action.slice(5)));
     return;
   }
   if (action === 'pause') {
-    if (state.screen === 'playing') return setScreen('paused');
-    if (state.screen === 'paused') return resume();
+    togglePause();
     return;
   }
-  if (action === 'resume') return resume();
-  if (action === 'replay') return startLevel(state.levelIndex);
-  if (action === 'next') return startLevel(Math.min(LEVELS.length - 1, state.levelIndex + 1));
-  if (action.startsWith('play-')) return startLevel(Number(action.slice(5)));
+  const handler = ACTIONS[action];
+  if (handler) handler();
+}
+
+/** Pause is stateful: it toggles between playing and paused. */
+function togglePause() {
+  if (state.screen === 'playing') setScreen('paused');
+  else if (state.screen === 'paused') resume();
 }
 
 function resume() {
@@ -168,64 +181,77 @@ document.getElementById('bark-btn').addEventListener('pointerdown', (e) => {
 canvas.addEventListener('pointerdown', () => audio.unlock());
 
 // ------------------------------------------------------------------ main loop
-function frame(now) {
-  const dtRaw = Math.min(0.1, (now - lastFrame) / 1000);
-  lastFrame = now;
-
-  // one-shot UI actions from the keyboard
+/** One-shot UI actions queued by the keyboard (r/p/m/h). */
+function applyKeyActions() {
   for (const a of input.takeActions()) {
     if (a === 'restart' && game) startLevel(state.levelIndex);
     else if (a === 'pause') onAction('pause');
     else if (a === 'metrics') state.showMetrics = !state.showMetrics;
     else if (a === 'assist') state.assist = !state.assist;
   }
+}
 
+/**
+ * Run the fixed-step simulation up to `maxSteps` steps. The playing screen runs
+ * the full step count with the player's input; menus keep the field alive with
+ * a couple of steps so the attract mode never freezes.
+ */
+function advanceSimulation(dtRaw) {
+  const playing = state.screen === 'playing';
+  const maxSteps = playing ? MAX_STEPS : state.screen === 'title' || state.screen === 'levels' ? 2 : 0;
+  if (maxSteps === 0) return;
+  accumulator += dtRaw;
+  let steps = 0;
+  while (accumulator >= FIXED_DT && steps < maxSteps) {
+    game.update(FIXED_DT, stepInput(playing));
+    accumulator -= FIXED_DT;
+    steps++;
+  }
+  if (steps >= maxSteps) accumulator = 0;
+}
+
+/** Input for one fixed step: the player's sample, or the autopilot in assist mode. */
+function stepInput(playing) {
+  if (!playing) return {};
+  return state.assist ? computeAutoInput(game) : input.sample();
+}
+
+/** Turn simulation events into sound, particles and screen transitions. */
+function handleEvents() {
+  if (game.dog.speed > 130 && game.dog.dustTimer > 0.055) renderer.spawnDust(game.dog.x, game.dog.y);
+  for (const ev of game.events) {
+    if (ev.type === 'bark') {
+      audio.bark();
+      renderer.spawnBark(ev.x, ev.y, game.params.fearRadius * game.params.barkRadiusMul);
+    } else if (ev.type === 'won') onWin();
+    else if (ev.type === 'lost') onLose();
+  }
+  game.events.length = 0;
+}
+
+/** Push the snapshot into the HUD while playing. */
+function updateHud() {
+  if (state.screen !== 'playing') return;
+  const snap = game.snapshot();
+  snap.timeLimit = state.timeLimit;
+  hud.update(snap, game.params);
+  if (!state.hinted && game.time > 6) {
+    state.hinted = true;
+    hud.setHint('');
+  }
+}
+
+function frame(now) {
+  const dtRaw = Math.min(0.1, (now - lastFrame) / 1000);
+  lastFrame = now;
+
+  applyKeyActions();
   if (game) {
-    if (state.screen === 'playing') {
-      accumulator += dtRaw;
-      let steps = 0;
-      while (accumulator >= FIXED_DT && steps < MAX_STEPS) {
-        const simInput = state.assist ? computeAutoInput(game) : input.sample();
-        game.update(FIXED_DT, simInput);
-        accumulator -= FIXED_DT;
-        steps++;
-      }
-      if (steps === MAX_STEPS) accumulator = 0;
-    } else if (state.screen === 'title' || state.screen === 'levels') {
-      // keep the field alive behind the menu
-      accumulator += dtRaw;
-      let steps = 0;
-      while (accumulator >= FIXED_DT && steps < 2) {
-        game.update(FIXED_DT, {});
-        accumulator -= FIXED_DT;
-        steps++;
-      }
-      if (steps >= 2) accumulator = 0;
-    }
-
-    // visual hooks driven by simulation events
-    if (game.dog.speed > 130 && game.dog.dustTimer > 0.055) renderer.spawnDust(game.dog.x, game.dog.y);
-    for (const ev of game.events) {
-      if (ev.type === 'bark') {
-        audio.bark();
-        renderer.spawnBark(ev.x, ev.y, game.params.fearRadius * game.params.barkRadiusMul);
-      } else if (ev.type === 'won') onWin();
-      else if (ev.type === 'lost') onLose();
-    }
-    game.events.length = 0;
-
-    if (state.screen === 'playing') {
-      const snap = game.snapshot();
-      snap.timeLimit = state.timeLimit;
-      hud.update(snap, game.params);
-      if (!state.hinted && game.time > 6) {
-        state.hinted = true;
-        hud.setHint('');
-      }
-    }
+    advanceSimulation(dtRaw);
+    handleEvents();
+    updateHud();
   }
 
-  // render
   const hint = state.assist && game ? computeDrivePoint(game.world, game.sheep, game.params) : null;
   renderer.showAssist = state.assist;
   if (game) {
@@ -293,7 +319,7 @@ async function boot() {
 }
 
 boot().catch((err) => {
-  console.error(err);
+  if (typeof reportError === 'function') reportError(err);
   const text = document.getElementById('loading-text');
   if (text) text.textContent = `error: ${err.message}`;
 });

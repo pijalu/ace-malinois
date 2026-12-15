@@ -32,21 +32,37 @@ const candD2 = [];
 const attIdx = [];
 
 export function stepFlock(state, dt) {
-  const { world, sheep, dog, params: p, rng, grid, bark } = state;
-  const n = sheep.length;
-  const t = world.time;
+  const ctx = buildContext(state);
 
-  // Effective fear radius/weight — enlarged while the bark boost is active.
+  // Pass 1: velocities/headings from local interactions (simultaneous update).
+  for (let i = 0; i < ctx.sheep.length; i++) stepSheepHeading(ctx, i, dt);
+
+  // Pass 2: integrate positions, then resolve constraints.
+  for (let i = 0; i < ctx.sheep.length; i++) integrateSheep(ctx, ctx.sheep[i], dt);
+
+  // Pass 3: positional pressure — sheep behave like an incompressible liquid.
+  applyPressure(ctx.sheep, ctx.grid, ctx.p, dt);
+  return state;
+}
+
+/**
+ * Everything the two passes need, computed once per step: effective fear
+ * radius/weight (enlarged while the bark boost is active), wind force, the
+ * spatial grid, pen geometry and the barycenter of the free flock.
+ */
+function buildContext(state) {
+  const { world, sheep, dog, params: p, rng, grid } = state;
+  const n = sheep.length;
+
   const barkBoost = dog.barkBoost; // 0..1
   const fearR = p.fearRadius * (1 + (p.barkRadiusMul - 1) * barkBoost);
   const wDogEff = p.wDog * (1 + (p.barkWeightMul - 1) * barkBoost);
-  const fearR2 = fearR * fearR;
 
   // Wind force (mean + gust), world units.
   let windX = 0;
   let windY = 0;
   if (world.wind) {
-    const g = 1 + (world.wind.gust || 0) * Math.sin(t * (world.wind.gustFreq || 0.7));
+    const g = 1 + (world.wind.gust || 0) * Math.sin(world.time * (world.wind.gustFreq || 0.7));
     windX = world.wind.x * g;
     windY = world.wind.y * g;
   }
@@ -77,277 +93,366 @@ export function stepFlock(state, dt) {
     freeX /= freeN;
     freeY /= freeN;
   }
-  const freeGoal = { x: freeX, y: freeY };
-  const gateGoal = world.gatePoint;
 
-  // Pass 1: velocities/headings from local interactions (simultaneous update).
-  for (let i = 0; i < n; i++) {
-    const s = sheep[i];
+  return {
+    world,
+    sheep,
+    dog,
+    p,
+    rng,
+    grid,
+    fearR2: fearR * fearR,
+    wDogEff,
+    windX,
+    windY,
+    penCx,
+    penCy,
+    penHalf,
+    freeN,
+    freeGoal: { x: freeX, y: freeY },
+    gateGoal: world.gatePoint,
+  };
+}
 
-    // --- gather candidates within perception range ---
-    // Penned sheep only interact with other penned sheep: the pen is their
-    // safe zone, so the flock outside cannot drag them back out of the gate.
-    grid.query(s.x, s.y, p.perception, gridQuery);
-    candIdx.length = 0;
-    candD2.length = 0;
-    const perc2 = p.perception * p.perception;
-    for (let q = 0; q < gridQuery.length; q++) {
-      const j = gridQuery[q];
-      if (j === i) continue;
-      const o = sheep[j];
-      if (o.penned !== s.penned) continue;
-      const d2 = dist2(s.x, s.y, o.x, o.y);
-      if (d2 > perc2) continue;
-      candIdx.push(j);
-      candD2.push(d2);
-    }
+/**
+ * One sheep's heading step: social term (attraction, alignment, repulsion), dog
+ * repulsion, panic contagion, long-range cohesion, pen settling, wall avoidance,
+ * then the turn-rate-limited heading integration.
+ */
+function stepSheepHeading(ctx, i, dt) {
+  const { sheep, p } = ctx;
+  const s = sheep[i];
 
-    // --- k nearest (insertion sort of indices, small n) ---
-    const k = Math.min(p.k, candIdx.length);
-    const order = [];
-    for (let c = 0; c < candIdx.length; c++) {
-      let pos = order.length;
-      while (pos > 0 && candD2[order[pos - 1]] > candD2[c]) pos--;
-      order.splice(pos, 0, c);
-      if (order.length > p.k) order.pop();
-    }
+  const order = gatherOrder(ctx, i, s);
+  const att = attraction(ctx, s, order);
+  const ali = alignment(ctx, att.nAtt);
+  const rep = repulsion(ctx, s, order);
 
-    // --- S_Att over nAtt random of the k nearest ---
-    let attX = 0;
-    let attY = 0;
-    let nAtt = 0;
-    let panicSum = 0;
-    let panicCount = 0;
-    const kk = Math.min(k, order.length);
-    if (kk > 0) {
-      // partial Fisher-Yates to pick nAtt distinct random neighbours
-      const pool = [];
-      for (let c = 0; c < kk; c++) pool.push(order[c]);
-      const wantAtt = Math.min(p.nAtt, kk);
-      for (let a = 0; a < wantAtt; a++) {
-        const pick = a + Math.floor(rng() * (kk - a));
-        const tmp = pool[a];
-        pool[a] = pool[pick];
-        pool[pick] = tmp;
-        attIdx[a] = candIdx[pool[a]];
-        const o = sheep[attIdx[a]];
-        const dx = o.x - s.x;
-        const dy = o.y - s.y;
-        const d = Math.hypot(dx, dy) || 0.0001;
-        attX += dx / d;
-        attY += dy / d;
-        nAtt++;
-        // panic contagion from nearby neighbours
-        const near = 1 - clamp(d / (p.dRep * 2.4), 0, 1);
-        panicSum += o.panic * near;
-        panicCount++;
-      }
-    }
+  const social = combineSocial(p, att, ali, rep);
+  let sx = social.x;
+  let sy = social.y;
 
-    // --- S_Ali over nAli random of the attracting neighbours ---
-    let aliX = 0;
-    let aliY = 0;
-    let nAli = 0;
-    if (nAtt > 0) {
-      const wantAli = Math.min(p.nAli, nAtt);
-      for (let a = 0; a < wantAli; a++) {
-        const pick = a + Math.floor(rng() * (nAtt - a));
-        const tmp = attIdx[a];
-        attIdx[a] = attIdx[pick];
-        attIdx[pick] = tmp;
-        const o = sheep[attIdx[a]];
-        aliX += Math.cos(o.h);
-        aliY += Math.sin(o.h);
-        nAli++;
-      }
-    }
+  const dogTerm = dogRepulsion(ctx, s);
+  s.scared = dogTerm.scared;
+  updatePanic(ctx, s, att, dogTerm.scared, dt);
 
-    // --- S_Rep over every neighbour closer than dRep ---
-    let repX = 0;
-    let repY = 0;
-    let nRep = 0;
-    const dRep2 = p.dRep * p.dRep;
-    for (let c = 0; c < candIdx.length; c++) {
-      if (candD2[c] > dRep2) continue;
-      const o = sheep[candIdx[c]];
-      const dx = o.x - s.x;
-      const dy = o.y - s.y;
-      const d = Math.hypot(dx, dy) || 0.0001;
-      repX += dx / d;
-      repY += dy / d;
-      nRep++;
-    }
+  // Fear breaks cohesion: scared sheep stop pulling toward the flock.
+  const cohesionLoss = 1 - p.panicCohesionLoss * s.panic;
+  sx *= cohesionLoss;
+  sy *= cohesionLoss;
 
-    // --- fuse the social term ---
-    let sx = 0;
-    let sy = 0;
-    if (nAtt > 0) {
-      sx += (p.wAtt / nAtt) * attX;
-      sy += (p.wAtt / nAtt) * attY;
-    }
-    if (nAli > 0) {
-      sx += (p.wAli / nAli) * aliX;
-      sy += (p.wAli / nAli) * aliY;
-    }
-    if (nRep > 0) {
-      // S_Rep = -(wRep/nRep)·Σ unit(r_j - r_i)
-      sx -= (p.wRep / nRep) * repX;
-      sy -= (p.wRep / nRep) * repY;
-    }
+  const impl = cohesionPull(ctx, s);
+  sx += impl.x;
+  sy += impl.y;
 
-    // --- R_Dog ---
-    let dogX = 0;
-    let dogY = 0;
-    let scared = 0;
-    const dDog2 = dist2(s.x, s.y, dog.x, dog.y);
-    if (!s.penned && dDog2 < fearR2) {
-      const dDog = Math.sqrt(dDog2) || 0.0001;
-      const falloff = Math.sqrt(Math.max(0, 1 - dDog2 / fearR2));
-      scared = falloff;
-      const w = wDogEff * falloff * (1 + 0.55 * s.panic);
-      dogX = (-(dog.x - s.x) / dDog) * w;
-      dogY = (-(dog.y - s.y) / dDog) * w;
-    }
-    s.scared = scared;
+  const pen = penSettling(ctx, s);
+  sx += pen.x;
+  sy += pen.y;
 
-    // --- panic field ---
-    const spread = panicCount > 0 ? (panicSum / panicCount) * p.panicSpread : 0;
-    s.panic = clamp(
-      s.panic + (scared * p.panicGain + spread - p.panicDecay * s.panic) * dt,
-      0,
-      1,
-    );
+  const wall = wallAvoidance(ctx, s);
+  sx += wall.x;
+  sy += wall.y;
 
-    // Fear breaks cohesion: scared sheep stop pulling toward the flock.
-    const cohesionLoss = 1 - p.panicCohesionLoss * s.panic;
-    sx *= cohesionLoss;
-    sy *= cohesionLoss;
+  applyHeading(ctx, s, { x: sx, y: sy, dogX: dogTerm.x, dogY: dogTerm.y }, dt);
+}
 
-    // Long-range attraction (documented deviation): the paper's social term is
-    // purely local (k nearest within perception), so a split flock can never
-    // re-converge. Sheep further than `longRange` from their goal are pulled
-    // back with a strength growing with distance; panic reduces it, so fear
-    // still scatters the flock like a liquid. When the flock is already penned
-    // the goal is the gate, not the barycenter inside the pen — otherwise a
-    // straggler would be pulled straight into the outside of the fence.
-    if (!s.penned) {
-      const goal = freeN <= 1 ? gateGoal : freeGoal;
-      const dx = goal.x - s.x;
-      const dy = goal.y - s.y;
-      const d = Math.hypot(dx, dy) || 0.0001;
-      if (d > p.longRange) {
-        const w = p.wLong * clamp((d - p.longRange) / p.longRange, 0, 1.6) * (1 - s.panic * 0.55);
-        sx += (dx / d) * w;
-        sy += (dy / d) * w;
-      }
-    }
-
-    // Penned sheep settle toward the middle of the pen instead of drifting out.
-    if (s.penned) {
-      const dx = penCx - s.x;
-      const dy = penCy - s.y;
-      const d = Math.hypot(dx, dy) || 0.0001;
-      const pull = p.wPen * clamp(d / (penHalf * 0.7), 0, 1.4);
-      sx += (dx / d) * pull;
-      sy += (dy / d) * pull;
-    }
-
-    // Wall avoidance: sheep keep clear of the field boundaries, so the dog can
-    // never pin a sheep against a wall (and a cornered sheep is not a dead end).
-    const m = p.edgeMargin;
-    if (m > 0 && !s.penned) {
-      let wx = 0;
-      let wy = 0;
-      if (s.x < m) wx += (m - s.x) / m;
-      else if (s.x > world.w - m) wx -= (s.x - (world.w - m)) / m;
-      if (s.y < m) wy += (m - s.y) / m;
-      else if (s.y > world.h - m) wy -= (s.y - (world.h - m)) / m;
-      if (wx !== 0 || wy !== 0) {
-        sx += wx * Math.abs(wx) * p.wWall;
-        sy += wy * Math.abs(wy) * p.wWall;
-      }
-    }
-
-    // --- heading vector U ---
-    let ux = p.alpha * Math.cos(s.h) + sx + dogX + windX;
-    let uy = p.alpha * Math.sin(s.h) + sy + dogY + windY;
-
-    // additive noise ε·N — calm sheep wander more (grazing), panicked sheep
-    // are more directed.
-    const activity = clamp(s.panic * 1.35, 0, 1);
-    const eps =
-      p.noise * (1 + p.panicNoise * s.panic) * (s.penned ? 0.25 : 1) *
-      (1 + (1 - activity) * p.calmWander);
-    const na = rng() * TAU;
-    ux += Math.cos(na) * eps;
-    uy += Math.sin(na) * eps;
-
-    // --- integrate heading with a turn-rate limit ---
-    const target = Math.atan2(uy, ux);
-    const delta = angleDelta(target, s.h);
-    const maxTurn = p.maxTurnRate * dt;
-    s.h += clamp(delta, -maxTurn, maxTurn);
-    if (s.h > Math.PI) s.h -= TAU;
-    if (s.h < -Math.PI) s.h += TAU;
-
-    // --- speed: calm sheep graze and amble, scared sheep run, mud slows,
-    //     penned sheep settle ---
-    let speed =
-      p.speedSheep * (p.calmSpeed + (1 - p.calmSpeed) * activity) +
-      (p.speedSheepPanic - p.speedSheep) * s.panic;
-    speed *= terrainFactor(world, s.x, s.y);
-    if (s.penned) speed *= 0.42;
-    s.vx = Math.cos(s.h) * speed;
-    s.vy = Math.sin(s.h) * speed;
+/**
+ * Neighbour indices within perception range (excluding `i`), plus the k
+ * nearest ordered by distance. Penned sheep only interact with other penned
+ * sheep: the pen is their safe zone, so the flock outside cannot drag them back
+ * out of the gate.
+ */
+function gatherOrder(ctx, i, s) {
+  const { grid, sheep, p } = ctx;
+  grid.query(s.x, s.y, p.perception, gridQuery);
+  candIdx.length = 0;
+  candD2.length = 0;
+  const perc2 = p.perception * p.perception;
+  for (let q = 0; q < gridQuery.length; q++) {
+    const j = gridQuery[q];
+    if (j === i) continue;
+    const o = sheep[j];
+    if (o.penned !== s.penned) continue;
+    const d2 = dist2(s.x, s.y, o.x, o.y);
+    if (d2 > perc2) continue;
+    candIdx.push(j);
+    candD2.push(d2);
   }
 
-  // Pass 2: integrate positions, then resolve constraints.
-  for (let i = 0; i < n; i++) {
-    const s = sheep[i];
-    s.x += s.vx * dt;
-    s.y += s.vy * dt;
+  // k nearest (insertion sort of indices, small n)
+  const k = Math.min(p.k, candIdx.length);
+  const order = [];
+  for (let c = 0; c < candIdx.length; c++) {
+    let pos = order.length;
+    while (pos > 0 && candD2[order[pos - 1]] > candD2[c]) pos--;
+    order.splice(pos, 0, c);
+    if (order.length > p.k) order.pop();
+  }
+  order.length = Math.min(k, order.length);
+  return order;
+}
 
-    if (resolveObstacles(world, s, p.rSheep)) {
-      // Slide around rocks/trees: pick the tangent closest to the current
-      // heading, so the flock flows around an obstacle instead of bouncing off.
-      let ox = 0;
-      let oy = 0;
-      for (let o = 0; o < world.obstacles.length; o++) {
-        const ob = world.obstacles[o];
-        const d2 = dist2(s.x, s.y, ob.x, ob.y);
-        if (d2 < (ob.r + p.rSheep + 2) * (ob.r + p.rSheep + 2)) {
-          ox += s.x - ob.x;
-          oy += s.y - ob.y;
-        }
-      }
-      const on = Math.hypot(ox, oy) || 1;
-      const nx = ox / on;
-      const ny = oy / on;
-      let tx = -ny;
-      let ty = nx;
-      if (Math.cos(s.h) * tx + Math.sin(s.h) * ty < 0) {
-        tx = -tx;
-        ty = -ty;
-      }
-      s.h += angleDelta(Math.atan2(ty, tx), s.h) * 0.35;
-    }
-    const fenceHit = resolveFence(world, s, p.rSheep, p.rSheep + p.fenceFunnel);
-    if (fenceHit) {
-      // Funnel along the fence toward the gate instead of bouncing off it.
-      const want = Math.atan2(fenceHit.ty, fenceHit.tx);
-      s.h += angleDelta(want, s.h) * 0.6;
-    }
-    const boundNormal = clampToBounds(world, s, p.rSheep);
-    if (boundNormal) {
-      s.h = slideHeading(boundNormal, s.h) + (rng() - 0.5) * 0.35;
-    }
+/** S_Att over nAtt random of the k nearest, plus the panic contagion sum. */
+function attraction(ctx, s, order) {
+  const { sheep, p, rng } = ctx;
+  const kk = order.length;
+  let attX = 0;
+  let attY = 0;
+  let nAtt = 0;
+  let panicSum = 0;
+  let panicCount = 0;
+  if (kk === 0) return { attX, attY, nAtt, panicSum, panicCount };
 
-    s.penned = inPen(world.pen, s.x, s.y);
+  // partial Fisher-Yates to pick nAtt distinct random neighbours
+  const pool = [];
+  for (let c = 0; c < kk; c++) pool.push(order[c]);
+  const wantAtt = Math.min(p.nAtt, kk);
+  for (let a = 0; a < wantAtt; a++) {
+    const pick = a + Math.floor(rng() * (kk - a));
+    const tmp = pool[a];
+    pool[a] = pool[pick];
+    pool[pick] = tmp;
+    attIdx[a] = candIdx[pool[a]];
+    const o = sheep[attIdx[a]];
+    const dx = o.x - s.x;
+    const dy = o.y - s.y;
+    const d = Math.hypot(dx, dy) || 0.0001;
+    attX += dx / d;
+    attY += dy / d;
+    nAtt++;
+    // panic contagion from nearby neighbours
+    const near = 1 - clamp(d / (p.dRep * 2.4), 0, 1);
+    panicSum += o.panic * near;
+    panicCount++;
+  }
+  return { attX, attY, nAtt, panicSum, panicCount };
+}
+
+/** S_Ali over nAli random of the attracting neighbours. */
+function alignment(ctx, nAtt) {
+  const { sheep, p, rng } = ctx;
+  let aliX = 0;
+  let aliY = 0;
+  let nAli = 0;
+  if (nAtt <= 0) return { aliX, aliY, nAli };
+  const wantAli = Math.min(p.nAli, nAtt);
+  for (let a = 0; a < wantAli; a++) {
+    const pick = a + Math.floor(rng() * (nAtt - a));
+    const tmp = attIdx[a];
+    attIdx[a] = attIdx[pick];
+    attIdx[pick] = tmp;
+    const o = sheep[attIdx[a]];
+    aliX += Math.cos(o.h);
+    aliY += Math.sin(o.h);
+    nAli++;
+  }
+  return { aliX, aliY, nAli };
+}
+
+/** S_Rep over every neighbour closer than dRep. */
+function repulsion(ctx, s, order) {
+  const { sheep, p } = ctx;
+  let repX = 0;
+  let repY = 0;
+  let nRep = 0;
+  const dRep2 = p.dRep * p.dRep;
+  for (let c = 0; c < candIdx.length; c++) {
+    if (candD2[c] > dRep2) continue;
+    const o = sheep[candIdx[c]];
+    const dx = o.x - s.x;
+    const dy = o.y - s.y;
+    const d = Math.hypot(dx, dy) || 0.0001;
+    repX += dx / d;
+    repY += dy / d;
+    nRep++;
+  }
+  void order;
+  return { repX, repY, nRep };
+}
+
+/** Fuse attraction, alignment and repulsion into the social force. */
+function combineSocial(p, att, ali, rep) {
+  let x = 0;
+  let y = 0;
+  if (att.nAtt > 0) {
+    x += (p.wAtt / att.nAtt) * att.attX;
+    y += (p.wAtt / att.nAtt) * att.attY;
+  }
+  if (ali.nAli > 0) {
+    x += (p.wAli / ali.nAli) * ali.aliX;
+    y += (p.wAli / ali.nAli) * ali.aliY;
+  }
+  if (rep.nRep > 0) {
+    // S_Rep = -(wRep/nRep)·Σ unit(r_j - r_i)
+    x -= (p.wRep / rep.nRep) * rep.repX;
+    y -= (p.wRep / rep.nRep) * rep.repY;
+  }
+  return { x, y };
+}
+
+/** R_Dog: pushes the sheep out of the (possibly bark-boosted) fear radius. */
+function dogRepulsion(ctx, s) {
+  const { dog, wDogEff, fearR2 } = ctx;
+  let x = 0;
+  let y = 0;
+  let scared = 0;
+  const dDog2 = dist2(s.x, s.y, dog.x, dog.y);
+  if (!s.penned && dDog2 < fearR2) {
+    const dDog = Math.sqrt(dDog2) || 0.0001;
+    const falloff = Math.sqrt(Math.max(0, 1 - dDog2 / fearR2));
+    scared = falloff;
+    const w = wDogEff * falloff * (1 + 0.55 * s.panic);
+    x = (-(dog.x - s.x) / dDog) * w;
+    y = (-(dog.y - s.y) / dDog) * w;
+  }
+  return { x, y, scared };
+}
+
+/** Panic field: fear plus what spreads between neighbours, minus decay. */
+function updatePanic(ctx, s, att, scared, dt) {
+  const { p } = ctx;
+  const spread = att.panicCount > 0 ? (att.panicSum / att.panicCount) * p.panicSpread : 0;
+  s.panic = clamp(
+    s.panic + (scared * p.panicGain + spread - p.panicDecay * s.panic) * dt,
+    0,
+    1,
+  );
+}
+
+/**
+ * Long-range attraction (documented deviation): the paper's social term is
+ * purely local (k nearest within perception), so a split flock can never
+ * re-converge. Sheep further than `longRange` from their goal are pulled back
+ * with a strength growing with distance; panic reduces it, so fear still
+ * scatters the flock like a liquid. When the flock is already penned the goal is
+ * the gate, not the barycenter inside the pen — otherwise a straggler would be
+ * pulled straight into the outside of the fence.
+ */
+function cohesionPull(ctx, s) {
+  const { p, freeN, freeGoal, gateGoal } = ctx;
+  if (s.penned) return { x: 0, y: 0 };
+  const goal = freeN <= 1 ? gateGoal : freeGoal;
+  const dx = goal.x - s.x;
+  const dy = goal.y - s.y;
+  const d = Math.hypot(dx, dy) || 0.0001;
+  if (d <= p.longRange) return { x: 0, y: 0 };
+  const w = p.wLong * clamp((d - p.longRange) / p.longRange, 0, 1.6) * (1 - s.panic * 0.55);
+  return { x: (dx / d) * w, y: (dy / d) * w };
+}
+
+/** Penned sheep settle toward the middle of the pen instead of drifting out. */
+function penSettling(ctx, s) {
+  const { p, penCx, penCy, penHalf } = ctx;
+  if (!s.penned) return { x: 0, y: 0 };
+  const dx = penCx - s.x;
+  const dy = penCy - s.y;
+  const d = Math.hypot(dx, dy) || 0.0001;
+  const pull = p.wPen * clamp(d / (penHalf * 0.7), 0, 1.4);
+  return { x: (dx / d) * pull, y: (dy / d) * pull };
+}
+
+/**
+ * Wall avoidance: sheep keep clear of the field boundaries, so the dog can never
+ * pin a sheep against a wall (and a cornered sheep is not a dead end).
+ */
+function wallAvoidance(ctx, s) {
+  const { p, world } = ctx;
+  const m = p.edgeMargin;
+  if (m <= 0 || s.penned) return { x: 0, y: 0 };
+  let wx = 0;
+  let wy = 0;
+  if (s.x < m) wx += (m - s.x) / m;
+  else if (s.x > world.w - m) wx -= (s.x - (world.w - m)) / m;
+  if (s.y < m) wy += (m - s.y) / m;
+  else if (s.y > world.h - m) wy -= (s.y - (world.h - m)) / m;
+  if (wx === 0 && wy === 0) return { x: 0, y: 0 };
+  return { x: wx * Math.abs(wx) * p.wWall, y: wy * Math.abs(wy) * p.wWall };
+}
+
+/**
+ * Turn the accumulated forces into a heading (turn-rate limited), then a speed:
+ * calm sheep graze and amble, scared sheep run, mud slows, penned sheep settle.
+ */
+function applyHeading(ctx, s, f, dt) {
+  const { p, rng, windX, windY, world } = ctx;
+
+  // --- heading vector U ---
+  let ux = p.alpha * Math.cos(s.h) + f.x + f.dogX + windX;
+  let uy = p.alpha * Math.sin(s.h) + f.y + f.dogY + windY;
+
+  // additive noise ε·N — calm sheep wander more (grazing), panicked sheep
+  // are more directed.
+  const activity = clamp(s.panic * 1.35, 0, 1);
+  const eps =
+    p.noise * (1 + p.panicNoise * s.panic) * (s.penned ? 0.25 : 1) *
+    (1 + (1 - activity) * p.calmWander);
+  const na = rng() * TAU;
+  ux += Math.cos(na) * eps;
+  uy += Math.sin(na) * eps;
+
+  // --- integrate heading with a turn-rate limit ---
+  const target = Math.atan2(uy, ux);
+  const delta = angleDelta(target, s.h);
+  const maxTurn = p.maxTurnRate * dt;
+  s.h += clamp(delta, -maxTurn, maxTurn);
+  if (s.h > Math.PI) s.h -= TAU;
+  if (s.h < -Math.PI) s.h += TAU;
+
+  let speed =
+    p.speedSheep * (p.calmSpeed + (1 - p.calmSpeed) * activity) +
+    (p.speedSheepPanic - p.speedSheep) * s.panic;
+  speed *= terrainFactor(world, s.x, s.y);
+  if (s.penned) speed *= 0.42;
+  s.vx = Math.cos(s.h) * speed;
+  s.vy = Math.sin(s.h) * speed;
+}
+
+/** Pass 2 for one sheep: move, then slide around obstacles/fence/bounds. */
+function integrateSheep(ctx, s, dt) {
+  const { world, p, rng } = ctx;
+  s.x += s.vx * dt;
+  s.y += s.vy * dt;
+
+  if (resolveObstacles(world, s, p.rSheep)) slideAroundObstacle(world, s, p);
+  const fenceHit = resolveFence(world, s, p.rSheep, p.rSheep + p.fenceFunnel);
+  if (fenceHit) {
+    // Funnel along the fence toward the gate instead of bouncing off it.
+    const want = Math.atan2(fenceHit.ty, fenceHit.tx);
+    s.h += angleDelta(want, s.h) * 0.6;
+  }
+  const boundNormal = clampToBounds(world, s, p.rSheep);
+  if (boundNormal) {
+    s.h = slideHeading(boundNormal, s.h) + (rng() - 0.5) * 0.35;
   }
 
-  // Pass 3: positional pressure — sheep behave like an incompressible liquid.
-  applyPressure(sheep, grid, p, dt);
-  return state;
+  s.penned = inPen(world.pen, s.x, s.y);
+}
+
+/**
+ * Slide around rocks/trees: pick the tangent closest to the current heading, so
+ * the flock flows around an obstacle instead of bouncing off.
+ */
+function slideAroundObstacle(world, s, p) {
+  let ox = 0;
+  let oy = 0;
+  for (let o = 0; o < world.obstacles.length; o++) {
+    const ob = world.obstacles[o];
+    const d2 = dist2(s.x, s.y, ob.x, ob.y);
+    if (d2 < (ob.r + p.rSheep + 2) * (ob.r + p.rSheep + 2)) {
+      ox += s.x - ob.x;
+      oy += s.y - ob.y;
+    }
+  }
+  const on = Math.hypot(ox, oy) || 1;
+  const nx = ox / on;
+  const ny = oy / on;
+  let tx = -ny;
+  let ty = nx;
+  if (Math.cos(s.h) * tx + Math.sin(s.h) * ty < 0) {
+    tx = -tx;
+    ty = -ty;
+  }
+  s.h += angleDelta(Math.atan2(ty, tx), s.h) * 0.35;
 }
 
 /**

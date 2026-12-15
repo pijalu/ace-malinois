@@ -130,6 +130,23 @@ export function resolveObstacles(world, p, r) {
 
 
 /**
+ * Tangent along a fence segment, oriented toward the gate on its dominant axis:
+ * sheep use it to funnel to the opening instead of jittering against the wall.
+ */
+function funnelTangent(world, seg, cx, cy) {
+  const dx = seg.x2 - seg.x1;
+  const dy = seg.y2 - seg.y1;
+  const horizontal = Math.abs(dx) >= Math.abs(dy);
+  let tx = horizontal ? Math.sign(dx) || 1 : 0;
+  let ty = horizontal ? 0 : Math.sign(dy) || 1;
+  const gate = world.gatePoint;
+  if (!gate) return { x: tx, y: ty };
+  if (horizontal) tx = gate.x - cx <= 0 ? -Math.abs(tx) : Math.abs(tx);
+  else ty = gate.y - cy <= 0 ? -Math.abs(ty) : Math.abs(ty);
+  return { x: tx, y: ty };
+}
+
+/**
  * Keep a circle out of the pen fence. Returns the collision info or null:
  * { x, y, nx, ny, tx, ty } where (nx, ny) is the push-out normal and (tx, ty)
  * is the tangent that leads along the fence toward the gate — sheep use it to
@@ -151,8 +168,8 @@ export function resolveFence(world, p, r, band) {
     t = t < 0 ? 0 : t > 1 ? 1 : t;
     const cx = seg.x1 + dx * t;
     const cy = seg.y1 + dy * t;
-    let nx = p.x - cx;
-    let ny = p.y - cy;
+    const nx = p.x - cx;
+    const ny = p.y - cy;
     const d = Math.hypot(nx, ny) || 0.0001;
     if (d >= reach) continue;
 
@@ -162,21 +179,10 @@ export function resolveFence(world, p, r, band) {
       p.y = cy + (ny / d) * r;
     }
 
-    // Tangent along the segment, oriented toward the gate on the dominant axis.
-    const horizontal = Math.abs(dx) >= Math.abs(dy);
-    let tx = horizontal ? Math.sign(dx) || 1 : 0;
-    let ty = horizontal ? 0 : Math.sign(dy) || 1;
-    const gate = world.gatePoint;
-    if (gate) {
-      if (horizontal) {
-        if (gate.x - cx <= 0) {
-          tx = -Math.abs(tx);
-        } else tx = Math.abs(tx);
-      } else if (gate.y - cy <= 0) {
-        ty = -Math.abs(ty);
-      } else ty = Math.abs(ty);
+    const tangent = funnelTangent(world, seg, cx, cy);
+    if (!hitInfo || d < hitInfo.d) {
+      hitInfo = { x: p.x, y: p.y, nx: nx / d, ny: ny / d, tx: tangent.x, ty: tangent.y, d };
     }
-    if (!hitInfo || d < hitInfo.d) hitInfo = { x: p.x, y: p.y, nx: nx / d, ny: ny / d, tx, ty, d };
   }
   return hitInfo;
 }
