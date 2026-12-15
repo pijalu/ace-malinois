@@ -9,3 +9,5 @@ __pycache__/
 
 # raw generated art (inputs to tools/process_sprites.py; regenerate with generate_image)
 assets/raw/
+# build output
+_site/
