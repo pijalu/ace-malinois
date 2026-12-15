@@ -1,0 +1,11 @@
+.DS_Store
+
+# agent runtime state
+.goa/
+
+# python bytecode
+__pycache__/
+*.pyc
+
+# raw generated art (inputs to tools/process_sprites.py; regenerate with generate_image)
+assets/raw/

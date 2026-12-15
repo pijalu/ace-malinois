@@ -1,0 +1,299 @@
+// Entry point: asset load, fixed-step simulation loop, render, HUD, screens,
+// progress persistence and the test hooks (window.__game).
+
+import { Game } from './sim/game.js';
+import { LEVELS } from './sim/levels.js';
+import { computeAutoInput, computeDrivePoint } from './sim/herd.js';
+import { loadAssets } from './render/sprites.js';
+import { Renderer } from './render/renderer.js';
+import { Input } from './ui/input.js';
+import { HUD } from './ui/hud.js';
+import { Audio } from './ui/audio.js';
+
+const FIXED_DT = 1 / 60;
+const MAX_STEPS = 5;
+const STORAGE_KEY = 'ace.malinois.progress.v1';
+
+const state = {
+  screen: 'title', // title | levels | playing | paused | won | lost
+  levelIndex: 0,
+  showMetrics: false,
+  assist: false,
+  hinted: false,
+  timeLimit: 0,
+};
+
+const canvas = document.getElementById('game');
+const renderer = new Renderer(canvas);
+const input = new Input(canvas, renderer.cam);
+const hud = new HUD();
+const audio = new Audio();
+
+let game = null;
+let progress = loadProgress();
+let accumulator = 0;
+let lastFrame = performance.now();
+
+function loadProgress() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const p = JSON.parse(raw);
+      if (p && typeof p === 'object') return { unlocked: p.unlocked | 0, best: p.best || {} };
+    }
+  } catch {
+    /* ignore */
+  }
+  return { unlocked: 0, best: {} };
+}
+
+function saveProgress() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(progress));
+  } catch {
+    /* ignore */
+  }
+}
+
+function startLevel(index, autostart = true) {
+  state.levelIndex = Math.max(0, Math.min(LEVELS.length - 1, index));
+  game = new Game(state.levelIndex, { seed: 1337 + state.levelIndex * 101 });
+  state.timeLimit = game.level.time;
+  input.clearTarget();
+  input.target = null;
+  if (autostart) {
+    game.start();
+    state.screen = 'playing';
+    hud.hideOverlay();
+    hud.setHint(game.level.hint);
+  } else {
+    // attract mode behind the menus: the flock grazes, the clock is stopped
+    state.screen = 'title';
+  }
+  renderer.cam.world = { w: game.world.w, h: game.world.h };
+  renderer.cam.resize(renderer.w, renderer.h, renderer.cam.world);
+  renderer.cam.follow(game.dog.x, game.dog.y, 1, true);
+  state.hinted = false;
+}
+
+function setScreen(name) {
+  state.screen = name;
+  if (name === 'title') {
+    hud.showTitle();
+    hud.setHint('');
+  } else if (name === 'levels') {
+    hud.showLevels(LEVELS, progress);
+    hud.setHint('');
+  } else if (name === 'paused') {
+    hud.showPause(game ? { ...game.snapshot(), timeLimit: state.timeLimit } : { name: '', inPen: 0, required: 0 });
+  }
+}
+
+function onAction(action) {
+  audio.unlock();
+  audio.click();
+  if (action === 'levels') return setScreen('levels');
+  if (action === 'title') return setScreen('title');
+  if (action === 'bark') return input.requestBark();
+  if (action === 'metrics') {
+    state.showMetrics = !state.showMetrics;
+    return;
+  }
+  if (action === 'pause') {
+    if (state.screen === 'playing') return setScreen('paused');
+    if (state.screen === 'paused') return resume();
+    return;
+  }
+  if (action === 'resume') return resume();
+  if (action === 'replay') return startLevel(state.levelIndex);
+  if (action === 'next') return startLevel(Math.min(LEVELS.length - 1, state.levelIndex + 1));
+  if (action.startsWith('play-')) return startLevel(Number(action.slice(5)));
+}
+
+function resume() {
+  state.screen = 'playing';
+  hud.hideOverlay();
+  hud.setHint(state.hinted ? '' : game.level.hint);
+}
+
+function onWin() {
+  audio.win();
+  const snap = game.snapshot();
+  snap.timeLimit = state.timeLimit;
+  const elapsed = state.timeLimit - snap.timeLeft;
+  const frac = snap.timeLeft / state.timeLimit;
+  const prev = progress.best[game.level.id];
+  if (!prev || elapsed < prev.time) {
+    progress.best[game.level.id] = { time: elapsed, frac };
+  }
+  progress.unlocked = Math.max(progress.unlocked, Math.min(LEVELS.length - 1, state.levelIndex + 1));
+  saveProgress();
+  state.screen = 'won';
+  hud.setHint('');
+  hud.showWin(snap, state.levelIndex >= LEVELS.length - 1, progress.best[game.level.id]);
+}
+
+function onLose() {
+  audio.fail();
+  const snap = game.snapshot();
+  snap.timeLimit = state.timeLimit;
+  state.screen = 'lost';
+  hud.setHint('');
+  hud.showLose(snap);
+}
+
+// ------------------------------------------------------------------ UI wiring
+document.getElementById('overlay').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-action]');
+  if (btn) onAction(btn.dataset.action);
+});
+document.getElementById('hud').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-action]');
+  if (!btn) return;
+  if (btn.id === 'bark-btn') {
+    // bark immediately on press for responsiveness (also handled by pointerdown)
+    onAction('bark');
+  } else {
+    onAction(btn.dataset.action);
+  }
+});
+
+// immediate (not click-latency) bark for the touch button
+document.getElementById('bark-btn').addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  audio.unlock();
+  input.requestBark();
+});
+
+canvas.addEventListener('pointerdown', () => audio.unlock());
+
+// ------------------------------------------------------------------ main loop
+function frame(now) {
+  const dtRaw = Math.min(0.1, (now - lastFrame) / 1000);
+  lastFrame = now;
+
+  // one-shot UI actions from the keyboard
+  for (const a of input.takeActions()) {
+    if (a === 'restart' && game) startLevel(state.levelIndex);
+    else if (a === 'pause') onAction('pause');
+    else if (a === 'metrics') state.showMetrics = !state.showMetrics;
+    else if (a === 'assist') state.assist = !state.assist;
+  }
+
+  if (game) {
+    if (state.screen === 'playing') {
+      accumulator += dtRaw;
+      let steps = 0;
+      while (accumulator >= FIXED_DT && steps < MAX_STEPS) {
+        const simInput = state.assist ? computeAutoInput(game) : input.sample();
+        game.update(FIXED_DT, simInput);
+        accumulator -= FIXED_DT;
+        steps++;
+      }
+      if (steps === MAX_STEPS) accumulator = 0;
+    } else if (state.screen === 'title' || state.screen === 'levels') {
+      // keep the field alive behind the menu
+      accumulator += dtRaw;
+      let steps = 0;
+      while (accumulator >= FIXED_DT && steps < 2) {
+        game.update(FIXED_DT, {});
+        accumulator -= FIXED_DT;
+        steps++;
+      }
+      if (steps >= 2) accumulator = 0;
+    }
+
+    // visual hooks driven by simulation events
+    if (game.dog.speed > 130 && game.dog.dustTimer > 0.055) renderer.spawnDust(game.dog.x, game.dog.y);
+    for (const ev of game.events) {
+      if (ev.type === 'bark') {
+        audio.bark();
+        renderer.spawnBark(ev.x, ev.y, game.params.fearRadius * game.params.barkRadiusMul);
+      } else if (ev.type === 'won') onWin();
+      else if (ev.type === 'lost') onLose();
+    }
+    game.events.length = 0;
+
+    if (state.screen === 'playing') {
+      const snap = game.snapshot();
+      snap.timeLimit = state.timeLimit;
+      hud.update(snap, game.params);
+      if (!state.hinted && game.time > 6) {
+        state.hinted = true;
+        hud.setHint('');
+      }
+    }
+  }
+
+  // render
+  const hint = state.assist && game ? computeDrivePoint(game.world, game.sheep, game.params) : null;
+  renderer.showAssist = state.assist;
+  if (game) {
+    renderer.render(game, dtRaw, { showMetrics: state.showMetrics, hint });
+  }
+
+  requestAnimationFrame(frame);
+}
+
+// ----------------------------------------------------------------- bootstrap
+async function boot() {
+  const fill = document.getElementById('loading-fill');
+  const text = document.getElementById('loading-text');
+  let assets;
+  try {
+    assets = await loadAssets((frac, key) => {
+      fill.style.width = `${Math.round(frac * 100)}%`;
+      text.textContent = `loading ${key}…`;
+    });
+  } catch (err) {
+    text.textContent = `asset error: ${err.message}`;
+    throw err;
+  }
+  renderer.setAssets(assets);
+  renderer.resize();
+  renderer.resizeIfNeeded({ w: 1300, h: 820 });
+
+  // attract-mode game behind the title screen
+  startLevel(0, false);
+  setScreen('title');
+
+  window.addEventListener('resize', () => {
+    renderer.resize();
+  });
+  window.addEventListener('orientationchange', () => setTimeout(() => renderer.resize(), 200));
+
+  document.getElementById('loading').classList.add('hidden');
+
+  // test / debug hooks
+  window.__ace = {
+    get state() {
+      return state;
+    },
+    get game() {
+      return game;
+    },
+    renderer,
+    input,
+    hud,
+    levelIndex: () => state.levelIndex,
+    startLevel,
+    setScreen,
+    snapshot: () => (game ? game.snapshot() : null),
+    bark: () => input.requestBark(),
+    tapAt: (sx, sy) => {
+      input.setTargetFromScreen(sx, sy);
+    },
+    screen: () => state.screen,
+  };
+
+  requestAnimationFrame((t) => {
+    lastFrame = t;
+    requestAnimationFrame(frame);
+  });
+}
+
+boot().catch((err) => {
+  console.error(err);
+  const text = document.getElementById('loading-text');
+  if (text) text.textContent = `error: ${err.message}`;
+});

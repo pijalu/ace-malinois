@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""Sprite/terrain processing pipeline for ACE: Malinois.
+
+Raw generated art lives in assets/raw/. This script produces web-ready assets in
+assets/sprites/:
+
+  * magenta chroma-key removal (sheets, rock, tree) with edge feathering
+  * animation sheets are sliced into frames by alpha column clusters, then
+    normalised into one uniform cell so the animation does not jitter:
+    common cell size, feet on the same baseline, frame centred horizontally
+  * sprite frames keep a bottom-anchored alpha bbox (the renderer billboards them
+    upright with the bottom-centre of the frame standing on the ground point)
+  * terrain tiles are made seamlessly repeating WITHOUT mirroring: the image is
+    rolled by half in both axes and cross-faded with the original through a
+    window that is 0 at the border (kills the original seam) and 1 at the centre
+    (kills the rolled copy's seam cross)
+
+Run:  /tmp/venv-img/bin/python tools/process_sprites.py
+"""
+from __future__ import annotations
+
+import os
+import sys
+
+import numpy as np
+from PIL import Image, ImageFilter
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+RAW = os.path.join(ROOT, "assets", "raw")
+OUT = os.path.join(ROOT, "assets", "sprites")
+
+
+def load_rgba(name: str) -> np.ndarray:
+    im = Image.open(os.path.join(RAW, name)).convert("RGBA")
+    return np.array(im)
+
+
+def key_magenta(a: np.ndarray, tol: float = 110.0) -> np.ndarray:
+    """Remove a magenta (#FF00FF-ish) screen background, keeping the subject solid.
+
+    Only removes pixels that are near-magenta (high R+B, low G). Nothing in the
+    art is magenta, so a global key is safe and cleaner than a flood fill.
+    """
+    a = a.copy()
+    rgb = a[..., :3].astype(np.float32)
+    r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
+    magenta = np.minimum(r, b) - g
+    alpha = np.where(magenta > tol, 0.0, 255.0)
+    halo = (magenta > tol * 0.45) & (magenta <= tol)
+    alpha = np.where(halo, np.clip((tol - magenta) / (tol * 0.55), 0.0, 1.0) * 255.0, alpha)
+    a[..., 3] = np.minimum(a[..., 3], alpha.astype(np.uint8))
+    spill = np.maximum(0.0, magenta) * (a[..., 3] > 0)
+    rgb2 = rgb.copy()
+    rgb2[..., 0] = np.clip(r - spill * 0.9, 0, 255)
+    rgb2[..., 2] = np.clip(b - spill * 0.9, 0, 255)
+    rgb2[..., 1] = np.clip(g + spill * 0.25, 0, 255)
+    a[..., :3] = rgb2.astype(np.uint8)
+    a[a[..., 3] == 0] = 0
+    return a
+
+
+def alpha_bbox(a: np.ndarray, thresh: int = 12):
+    mask = a[..., 3] > thresh
+    ys, xs = np.where(mask)
+    if len(xs) == 0:
+        return 0, 0, a.shape[1], a.shape[0]
+    return int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
+
+
+def crop_alpha(a: np.ndarray) -> np.ndarray:
+    x0, y0, x1, y1 = alpha_bbox(a)
+    return a[y0:y1, x0:x1]
+
+
+def column_runs(a: np.ndarray, thresh: int = 12, min_gap: int = 1):
+    cols = (a[..., 3] > thresh).any(axis=0)
+    runs, start = [], None
+    for i, on in enumerate(cols):
+        if on and start is None:
+            start = i
+        elif not on and start is not None:
+            runs.append((start, i))
+            start = None
+    if start is not None:
+        runs.append((start, len(cols)))
+    merged = []
+    for r in runs:
+        if merged and r[0] - merged[-1][1] < min_gap:
+            merged[-1] = (merged[-1][0], r[1])
+        else:
+            merged.append(r)
+    return merged
+
+
+def slice_frames(a: np.ndarray, want: int) -> list[np.ndarray]:
+    """Split a one-row animation sheet into `want` frame images.
+
+    Frames are found as alpha column clusters; adjacent clusters are merged until
+    exactly `want` remain (the clustered frame may extend past an even division of
+    the sheet, so equal slots would decapitate it). Falls back to equal slots when
+    clustering cannot produce the right count.
+    """
+    runs = column_runs(a)
+    while len(runs) > want:
+        gaps = [runs[i + 1][0] - runs[i][1] for i in range(len(runs) - 1)]
+        i = int(np.argmin(gaps))
+        runs[i:i + 2] = [(runs[i][0], runs[i + 1][1])]
+    if len(runs) != want:
+        w = a.shape[1]
+        runs = [(i * w // want, (i + 1) * w // want) for i in range(want)]
+    return [a[:, x0:x1] for x0, x1 in runs]
+
+
+def normalise_strip(frames: list[np.ndarray], cell_h: int, pad_frac: float = 0.04) -> Image.Image:
+    """Pack frames into a uniform horizontal strip, feet on a shared baseline."""
+    crops = [crop_alpha(f) for f in frames]
+    cell_w = max(c.shape[1] for c in crops)
+    cell_h_src = max(c.shape[0] for c in crops)
+    pad = max(2, int(round(max(cell_w, cell_h_src) * pad_frac)))
+    cw, ch = cell_w + pad * 2, cell_h_src + pad * 2
+    strip = np.zeros((ch, cw * len(crops), 4), dtype=np.uint8)
+    for i, c in enumerate(crops):
+        h, w = c.shape[:2]
+        oy = ch - pad - h                 # bottom-aligned: the feet stay on the floor line
+        ox = i * cw + (cw - w) // 2       # centred horizontally in its cell
+        strip[oy:oy + h, ox:ox + w] = c
+    im = Image.fromarray(strip, "RGBA")
+    scale = cell_h / ch
+    return im.resize((max(1, int(round(im.width * scale))), cell_h), Image.LANCZOS)
+
+
+def save_strip(sheet: str, out_name: str, cell_h: int, key: bool = True, frames: int = 4) -> None:
+    a = load_rgba(sheet)
+    if key:
+        a = key_magenta(a)
+    im = normalise_strip(slice_frames(a, frames), cell_h)
+    im.save(os.path.join(OUT, out_name))
+    print(f"  wrote {out_name} {im.width}x{im.height} ({frames} frames of {im.width // frames}px)")
+
+
+def save_decor(sheet: str, names: list[str], height: int, key: bool = True) -> None:
+    """Slice a prop-variant sheet into one sprite per item (bottom anchored)."""
+    a = load_rgba(sheet)
+    if key:
+        a = key_magenta(a)
+    parts = slice_frames(a, len(names))
+    for part, name in zip(parts, names):
+        im = Image.fromarray(crop_alpha(part), "RGBA")
+        w = max(1, int(round(im.width * height / im.height)))
+        im = im.resize((w, height), Image.LANCZOS)
+        im.save(os.path.join(OUT, name))
+        print(f"  wrote {name} {im.width}x{im.height}")
+
+
+def save_prop(raw_name: str, out_name: str, height: int, key: bool = True) -> None:
+    """Single sprite, tight alpha crop, bottom edge = ground contact line."""
+    a = load_rgba(raw_name)
+    if key:
+        a = key_magenta(a)
+    im = Image.fromarray(crop_alpha(a), "RGBA")
+    w = max(1, int(round(im.width * height / im.height)))
+    im = im.resize((w, height), Image.LANCZOS)
+    im.save(os.path.join(OUT, out_name))
+    print(f"  wrote {out_name} {im.width}x{im.height}")
+
+
+def make_seamless(a: np.ndarray, band: float = 0.24) -> np.ndarray:
+    """Make a texture tileable without mirroring it.
+
+    C = A*w + roll(A, half)*[1-w], where the separable window w is 0 on the tile
+    border and 1 from `band` inward. The original's own seam (the border) is
+    therefore never drawn, and the rolled copy's seam (which sits on the centre
+    cross) is only ever blended where w is 1, so it is never drawn either. What
+    remains is a single continuous non-mirrored field that repeats cleanly.
+    """
+    h, w = a.shape[:2]
+    rolled = np.roll(a, (h // 2, w // 2), axis=(0, 1))
+    xs, ys = np.arange(w), np.arange(h)
+    bw, bh = max(1, int(band * w)), max(1, int(band * h))
+    wx = np.clip(np.minimum(xs, w - 1 - xs) / bw, 0.0, 1.0)
+    wy = np.clip(np.minimum(ys, h - 1 - ys) / bh, 0.0, 1.0)
+    wx = wx * wx * (3 - 2 * wx)
+    wy = wy * wy * (3 - 2 * wy)
+    m = (wy[:, None] * wx[None, :])[..., None]
+    out = a.astype(np.float32) * m + rolled.astype(np.float32) * (1.0 - m)
+    return np.clip(out, 0, 255).astype(np.uint8)
+
+
+def terrain_tile(name: str, out_name: str, size: int = 512, grade=None, band: float = 0.24) -> None:
+    a = load_rgba(name)[..., :3]
+    h, w = a.shape[:2]
+    side = min(h, w)
+    y0, x0 = (h - side) // 2, (w - side) // 2
+    a = a[y0:y0 + side, x0:x0 + side]
+    if grade is not None:
+        a = np.clip(a.astype(np.float32) * np.array(grade, dtype=np.float32), 0, 255).astype(np.uint8)
+    a = make_seamless(a, band)
+    im = Image.fromarray(a, "RGB").resize((size, size), Image.LANCZOS)
+    im = im.filter(ImageFilter.UnsharpMask(radius=1.2, percent=55, threshold=3))
+    im.save(os.path.join(OUT, out_name), quality=92)
+    print(f"  wrote {out_name} {size}x{size}")
+
+
+def main() -> int:
+    os.makedirs(OUT, exist_ok=True)
+    print("processing sprites ->", OUT)
+
+    save_strip("dog_front_sheet.png", "dog_front.png", 192)
+    save_strip("dog_back_sheet.png", "dog_back.png", 192)
+
+    # sheep coat variants: cream (base), grey, toffee-brown
+    save_strip("sheep_front_sheet.png", "sheep_front.png", 128)
+    save_strip("sheep_back_sheet.png", "sheep_back.png", 128)
+    save_strip("sheep_grey_front_sheet.png", "sheep_grey_front.png", 128)
+    save_strip("sheep_grey_back_sheet.png", "sheep_grey_back.png", 128)
+    save_strip("sheep_brown_front_sheet.png", "sheep_brown_front.png", 128)
+    save_strip("sheep_brown_back_sheet.png", "sheep_brown_back.png", 128)
+
+    # props: three rock silhouettes + a bush
+    save_prop("rock_upright.png", "rock.png", 192)
+    save_prop("rock2_upright.png", "rock2.png", 208)
+    save_prop("rock3_upright.png", "rock3.png", 96)
+    save_prop("tree_upright.png", "tree.png", 256)
+    save_prop("bush_upright.png", "bush.png", 104)
+
+    # small ground decorations (4 variants in one sheet)
+    save_decor(
+        "decor_sheet.png",
+        ["decor_grass.png", "decor_daisy.png", "decor_dandelion.png", "decor_pebbles.png"],
+        72,
+    )
+
+    terrain_tile("grass_raw.png", "grass.jpg", 512)
+    terrain_tile("pen_raw.png", "pen.jpg", 512)
+    # mud / trampled creek bank derived from the pen tile (dark, wet, greenish)
+    terrain_tile("pen_raw.png", "mud.jpg", 512, grade=(0.46, 0.52, 0.40))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

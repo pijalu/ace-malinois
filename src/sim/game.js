@@ -1,0 +1,147 @@
+// Game aggregate: owns world, flock, dog, timers and win/lose flow.
+// Pure simulation (no DOM), used directly by the browser loop and by the
+// headless Node tests.
+
+import { clamp, makeRng } from '../core/vec2.js';
+import { createDog, stepDog } from './dog.js';
+import { stepFlock } from './flock.js';
+import { LEVELS } from './levels.js';
+import { computeMetrics } from './metrics.js';
+import { makeParams } from './params.js';
+import { spawnCluster } from './sheep.js';
+import { Grid } from './spatial.js';
+import { createWorld, penCentre } from './world.js';
+
+export const STATUS = {
+  READY: 'ready',
+  PLAYING: 'playing',
+  WON: 'won',
+  LOST: 'lost',
+};
+
+export class Game {
+  constructor(levelIndex = 0, opts = {}) {
+    this.seed = opts.seed !== undefined ? opts.seed : 1337;
+    this.levelIndex = 0;
+    this.events = [];
+    this.loadLevel(levelIndex);
+  }
+
+  loadLevel(index) {
+    const level = LEVELS[clamp(index, 0, LEVELS.length - 1)];
+    this.level = level;
+    this.levelIndex = level.id - 1;
+    this.params = makeParams({ ...level.params, barkCooldown: level.barkCooldown });
+    this.world = createWorld(level);
+    this.rng = makeRng(this.seed + level.id * 7919);
+
+    this.sheep = [];
+    for (const c of level.clusters) {
+      spawnCluster(this.sheep, c.x, c.y, c.r, c.n, this.rng, this.world);
+    }
+    this.dog = createDog(level.dogStart.x, level.dogStart.y);
+    this.dog.cooldownMax = this.params.barkCooldown;
+
+    this.grid = new Grid(Math.max(96, this.params.perception * 0.8));
+    this.flockState = {
+      world: this.world,
+      sheep: this.sheep,
+      dog: this.dog,
+      params: this.params,
+      rng: this.rng,
+      grid: this.grid,
+      bark: 0,
+    };
+
+    this.required = Math.ceil(this.sheep.length * level.requiredPct);
+    this.status = STATUS.READY;
+    this.time = 0;
+    this.timeLeft = level.time;
+    this.holdTimer = 0;
+    this.metrics = computeMetrics(this.sheep, this.world.pen);
+    this.stats = { barks: 0, peakPanic: 0, peakInPen: 0, dogDistance: 0 };
+    return this;
+  }
+
+  start() {
+    if (this.status === STATUS.READY) this.status = STATUS.PLAYING;
+    return this;
+  }
+
+  /**
+   * Advance one fixed step.
+   * @param {number} dt seconds (use 1/60 in the browser loop)
+   * @param {{dir?:{x:number,y:number}, target?:{x?:number,y?:number}, bark?: boolean}} input
+   */
+  update(dt, input = {}) {
+    if (this.status !== STATUS.PLAYING) {
+      // Keep the dog responsive on the ready/lost screens but freeze the clock.
+      if (this.status === STATUS.READY && input) {
+        stepDog(this.dog, this.world, this.params, dt, input);
+        if (this.dog.barkJustFired) this.stats.barks++;
+        stepFlock(this.flockState, dt);
+      }
+      return this;
+    }
+
+    this.world.time += dt;
+    this.time += dt;
+    this.timeLeft = Math.max(0, this.level.time - this.time);
+
+    const prevX = this.dog.x;
+    const prevY = this.dog.y;
+    stepDog(this.dog, this.world, this.params, dt, input);
+    if (this.dog.barkJustFired) {
+      this.stats.barks++;
+      this.events.push({ type: 'bark', x: this.dog.x, y: this.dog.y });
+    }
+    this.stats.dogDistance += Math.hypot(this.dog.x - prevX, this.dog.y - prevY);
+
+    stepFlock(this.flockState, dt);
+    this.metrics = computeMetrics(this.sheep, this.world.pen);
+    this.stats.peakInPen = Math.max(this.stats.peakInPen, this.metrics.inPen);
+    let peakPanic = 0;
+    for (const s of this.sheep) if (s.panic > peakPanic) peakPanic = s.panic;
+    this.stats.peakPanic = Math.max(this.stats.peakPanic, peakPanic);
+
+    // Win: required sheep inside the pen, held for holdTime seconds.
+    if (this.metrics.inPen >= this.required) {
+      this.holdTimer += dt;
+      if (this.holdTimer >= this.params.holdTime) {
+        this.status = STATUS.WON;
+        this.events.push({ type: 'won' });
+      }
+    } else {
+      this.holdTimer = 0;
+    }
+
+    if (this.status === STATUS.PLAYING && this.timeLeft <= 0) {
+      this.status = STATUS.LOST;
+      this.events.push({ type: 'lost' });
+    }
+    return this;
+  }
+
+  /** Snapshot for HUD / tests. */
+  snapshot() {
+    return {
+      level: this.levelIndex + 1,
+      name: this.level.name,
+      status: this.status,
+      sheep: this.sheep.length,
+      inPen: this.metrics.inPen,
+      required: this.required,
+      timeLeft: this.timeLeft,
+      holdProgress: clamp(this.holdTimer / this.params.holdTime, 0, 1),
+      barkReady: this.dog.cooldown <= 0 ? 1 : 1 - this.dog.cooldown / this.dog.cooldownMax,
+      barkBoost: this.dog.barkBoost,
+      cohesion: this.metrics.cohesion,
+      polarization: this.metrics.polarization,
+      elongation: this.metrics.elongation,
+      penCentre: penCentre(this.world.pen),
+      dog: { x: this.dog.x, y: this.dog.y, h: this.dog.h, speed: this.dog.speed },
+    };
+  }
+}
+
+export { LEVELS };
