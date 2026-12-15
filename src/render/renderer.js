@@ -15,14 +15,21 @@ const GRASS_TILE_WORLD = 150;
 const PEN_TILE_WORLD = 74;
 const MUD_TILE_WORLD = 86;
 
-// Animated billboards. Each sheet is a 4-frame horizontal strip whose frames are
+// Animated billboards. Each sheet is a 6-frame horizontal strip whose frames are
 // normalised to one cell with the feet on the bottom edge, so the renderer can
-// stand the frame's bottom-centre on the projected ground point.
-const ANIM_FRAMES = 4;
+// stand the frame's bottom-centre on the projected ground point. Three views
+// per character: front / back / side (profile facing right; mirrored for left).
+const ANIM_FRAMES = 6;
 const BILLBOARD = {
-  dog: { front: 'dog_front', back: 'dog_back', height: 88, fps: 13, ref: 235 },
-  sheep: { front: 'sheep_front', back: 'sheep_back', height: 60, fps: 7.5, ref: 80 },
+  dog: { front: 'dog_front', back: 'dog_back', side: 'dog_side', height: 88, fps: 11, ref: 235, bob: 3.2 },
+  sheep: { front: 'sheep_front', back: 'sheep_back', side: 'sheep_side', height: 60, fps: 6.5, ref: 80, bob: 2.0 },
 };
+
+// How far (radians) the heading may wobble past a sector boundary before the
+// view switches, and how far from vertical the mirror flag is allowed to flip —
+// both stop boids heading noise from flickering the sprite.
+const VIEW_MARGIN = 0.22;
+const FLIP_MARGIN = 0.2;
 
 // static props (upright, single frame)
 const PROP_SIZE = {
@@ -32,10 +39,10 @@ const PROP_SIZE = {
 
 // sheep coat variants: cream (most common), grey, toffee-brown
 const SHEEP_COATS = [
-  { front: 'sheep_front', back: 'sheep_back' },
-  { front: 'sheep_front', back: 'sheep_back' },
-  { front: 'sheep_grey_front', back: 'sheep_grey_back' },
-  { front: 'sheep_brown_front', back: 'sheep_brown_back' },
+  { front: 'sheep_front', back: 'sheep_back', side: 'sheep_side' },
+  { front: 'sheep_front', back: 'sheep_back', side: 'sheep_side' },
+  { front: 'sheep_grey_front', back: 'sheep_grey_back', side: 'sheep_grey_side' },
+  { front: 'sheep_brown_front', back: 'sheep_brown_back', side: 'sheep_brown_side' },
 ];
 
 // ground decor keys with their base world height (sheep are ~60 units tall)
@@ -59,7 +66,7 @@ export class Renderer {
     this.h = 0;
     this.particles = [];
     this.time = 0;
-    this.animPhase = new WeakMap();
+    this.anim = new WeakMap();
     this.showAssist = false;
   }
 
@@ -169,11 +176,16 @@ export class Renderer {
     const wpx = hpx * (fw / fh);
     const top = p.sy - hpx - elevPx;
     if (p.sx + wpx / 2 < -4 || p.sx - wpx / 2 > cam.w + 4 || top > cam.h + 4 || top + hpx < -4) return;
-    const frame = ((Math.floor(frameT) % ANIM_FRAMES) + ANIM_FRAMES) % ANIM_FRAMES;
+    const t = ((frameT % ANIM_FRAMES) + ANIM_FRAMES) % ANIM_FRAMES;
+    const frame = Math.floor(t);
     ctx.save();
     ctx.globalAlpha = alpha;
     ctx.translate(p.sx, top + hpx);
     if (flip) ctx.scale(-1, 1);
+    // One clean frame per interval (classic sprite stepping). The frames are
+    // coherent 6-frame walk/run drawings, so stepping reads as animation; an
+    // alpha dissolve between two independently drawn poses double-exposed the
+    // silhouette instead of smoothing it.
     ctx.drawImage(img, frame * fw, 0, fw, fh, -wpx / 2, -hpx, wpx, hpx);
     ctx.restore();
   }
@@ -194,18 +206,59 @@ export class Renderer {
   }
 
   /**
-   * Choose the view for a heading. The two sheets are drawn as 3/4 art: the
-   * 'front' sheet runs toward the viewer and to the right, the 'back' sheet runs
-   * away and to the left. Pick the group by the vertical component, then mirror
-   * so the horizontal component agrees with the art.
+   * Heading sector -> view name. The art is drawn as simplified 3/4 or profile
+   * views: heading 0 (+x, right) is the side profile, +y (toward the viewer) the
+   * front sheet and -y (away) the back sheet; the diagonal quadrants belong to
+   * front/back since those sheets were drawn at a 3/4 angle.
    */
+  viewOf(heading) {
+    const a = Math.atan2(Math.sin(heading), Math.cos(heading));
+    const q = Math.PI / 4;
+    if (a > q && a < 3 * q) return 'front';
+    if (a < -q && a > -3 * q) return 'back';
+    return 'side';
+  }
+
+  /**
+   * Stateful view choice with hysteresis: the heading has to push VIEW_MARGIN past
+   * the sector boundary before the sheet changes, so a jittering boids heading
+   * cannot strobe the sprite between two views. The switch itself is immediate —
+   * dissolving between two differently drawn views double-exposed the silhouette.
+   */
+  viewFor(st, heading) {
+    const a = Math.atan2(Math.sin(heading), Math.cos(heading));
+    const base = this.viewOf(heading);
+    const q = Math.PI / 4;
+    const m = VIEW_MARGIN;
+    if (st.view === null) {
+      st.view = base;
+    } else if (base !== st.view) {
+      const keep =
+        st.view === 'front'
+          ? a > q - m && a < 3 * q + m
+          : st.view === 'back'
+            ? a > -3 * q - m && a < -q + m
+            : Math.abs(a) < q + m || Math.abs(a) > 3 * q - m;
+      if (!keep) st.view = base;
+    }
+    return st.view;
+  }
+
+  /** Mirror flag for the current view, with hysteresis near vertical travel. */
+  flipForState(st, heading, viewChanged) {
+    const c = Math.cos(heading);
+    const want = st.view === 'back' ? c > 0 : c < 0;
+    if (viewChanged || Math.abs(c) > FLIP_MARGIN) st.flip = want;
+    return st.flip;
+  }
+
   animSheet(kind, heading, coat) {
     const cfg = coat || BILLBOARD[kind];
-    return this.assets[this.usesBack(heading) ? cfg.back : cfg.front];
+    return this.assets[cfg[this.viewOf(heading)]];
   }
 
   usesBack(heading) {
-    return Math.sin(heading) < -0.35;
+    return this.viewOf(heading) === 'back';
   }
 
   flipFor(heading) {
@@ -265,18 +318,57 @@ export class Renderer {
     }
   }
 
+  /** Per-entity animation + view state. */
+  animState(entity) {
+    let st = this.anim.get(entity);
+    if (!st) {
+      st = { phase: 0, rate: 0, view: null, flip: false };
+      this.anim.set(entity, st);
+    }
+    return st;
+  }
+
   /**
-   * Advance and return a float frame counter for an entity. Standing entities
-   * settle on frame 0 instead of freezing mid-stride.
+   * Advance the gait phase. The gait rate is eased (exponential smoothing) so a
+   * speed dip does not jump the cycle, and the phase is continuous — it is never
+   * snapped back to frame 0, so a slowing animal simply comes to rest in the
+   * pose it was already in. Returns the entity's animation state.
    */
-  animFrames(entity, kind, speed, dt) {
+  advanceAnim(entity, kind, speed, dt) {
     const cfg = BILLBOARD[kind];
-    const moveFrac = clamp(speed / cfg.ref, 0, 1.6);
-    let ph = this.animPhase.get(entity) || 0;
-    if (moveFrac > 0.12) ph += dt * cfg.fps * Math.min(1.5, moveFrac);
-    else ph = 0;
-    this.animPhase.set(entity, ph);
-    return ph;
+    const st = this.animState(entity);
+    const want = clamp(speed / cfg.ref, 0, 1.6);
+    st.rate += (want - st.rate) * (1 - Math.exp(-dt * 6));
+    if (st.rate < 0.015) st.rate = 0;
+    if (st.rate === 0) {
+      // idle: ease onto the nearest whole frame so the standing animal is one
+      // clean drawing rather than a blend of two walk poses
+      const target = Math.round(st.phase);
+      st.phase += (target - st.phase) * (1 - Math.exp(-dt * 9));
+      if (Math.abs(target - st.phase) < 0.01) st.phase = target;
+    } else {
+      st.phase += dt * cfg.fps * Math.min(1.5, st.rate);
+    }
+    return st;
+  }
+
+  /**
+   * Draw an animated billboard for an entity: gait phase + gait-synced bob +
+   * hysteresis view choice.
+   */
+  drawAnimated(entity, kind, x, z, worldHeight, coat, dt, speed, elevPx = 0) {
+    const cfg = BILLBOARD[kind];
+    const st = this.advanceAnim(entity, kind, speed, dt);
+    const before = st.view;
+    const view = this.viewFor(st, entity.h);
+    const flip = this.flipForState(st, entity.h, view !== before);
+    const skin = coat || cfg;
+    const img = this.assets[skin[view]];
+    // two soft bounces per 6-frame stride, scaled by how fast it is moving
+    const bob = cfg.bob * st.rate * (0.5 - 0.5 * Math.cos((st.phase * TAU * 2) / ANIM_FRAMES));
+    const bobPx = bob * this.cam.project(x, z).scale;
+    this.drawBillboard(img, worldHeight, x, z, flip, st.phase, elevPx + bobPx, 1);
+    return st;
   }
 
   /** Soft contact shadow on the ground plane. */
@@ -666,17 +758,13 @@ export class Renderer {
           ctx.fill();
           ctx.restore();
         }
-        const frames = this.animFrames(s, 'sheep', speed, dt);
         const coat = SHEEP_COATS[s.id % SHEEP_COATS.length];
         const lamb = s.id % 7 === 3 ? 0.8 : 1; // every 7th sheep is a smaller lamb
-        const img = this.animSheet('sheep', s.h, coat);
-        this.drawBillboard(img, BILLBOARD.sheep.height * lamb, s.x, s.y, this.flipFor(s.h), frames, hop * cam.zoom);
+        this.drawAnimated(s, 'sheep', s.x, s.y, BILLBOARD.sheep.height * lamb, coat, dt, speed, hop * cam.zoom);
       } else {
         const d = e.ref;
         this.drawShadow(d.x + 3, d.y + 5, 17, 0.18);
-        const frames = this.animFrames(d, 'dog', d.speed, dt);
-        const img = this.animSheet('dog', d.h);
-        this.drawBillboard(img, BILLBOARD.dog.height, d.x, d.y, this.flipFor(d.h), frames);
+        this.drawAnimated(d, 'dog', d.x, d.y, BILLBOARD.dog.height, null, dt, d.speed);
       }
     }
 

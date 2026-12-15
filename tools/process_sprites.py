@@ -129,11 +129,29 @@ def normalise_strip(frames: list[np.ndarray], cell_h: int, pad_frac: float = 0.0
     return im.resize((max(1, int(round(im.width * scale))), cell_h), Image.LANCZOS)
 
 
-def save_strip(sheet: str, out_name: str, cell_h: int, key: bool = True, frames: int = 4) -> None:
+def tint_frames(a: np.ndarray, mul) -> np.ndarray:
+    """Recolour a keyed sheet by a per-channel multiplier (wool coat variants).
+
+    The multiplier only really moves the light wool pixels; the dark face /
+    hooves / outlines stay dark because they are small values either way, so the
+    variant keeps the exact same geometry and line work as the base sheet.
+    """
+    out = a.copy()
+    rgb = out[..., :3].astype(np.float32) * np.array(mul, dtype=np.float32)
+    out[..., :3] = np.clip(rgb, 0, 255).astype(np.uint8)
+    return out
+
+
+def save_strip(sheet: str, out_name: str, cell_h: int, key: bool = True, frames: int = 6, tint=None) -> None:
     a = load_rgba(sheet)
     if key:
         a = key_magenta(a)
-    im = normalise_strip(slice_frames(a, frames), cell_h)
+    if tint is not None:
+        a = tint_frames(a, tint)
+    parts = slice_frames(a, frames)
+    if len(parts) != frames:
+        raise SystemExit(f"{sheet}: expected {frames} frames, sliced {len(parts)}")
+    im = normalise_strip(parts, cell_h)
     im.save(os.path.join(OUT, out_name))
     print(f"  wrote {out_name} {im.width}x{im.height} ({frames} frames of {im.width // frames}px)")
 
@@ -205,16 +223,27 @@ def main() -> int:
     os.makedirs(OUT, exist_ok=True)
     print("processing sprites ->", OUT)
 
-    save_strip("dog_front_sheet.png", "dog_front.png", 192)
-    save_strip("dog_back_sheet.png", "dog_back.png", 192)
+    frames = 6
+    save_strip("dog_front_sheet.png", "dog_front.png", 192, frames=frames)
+    save_strip("dog_back_sheet.png", "dog_back.png", 192, frames=frames)
+    save_strip("dog_side_sheet.png", "dog_side.png", 192, frames=frames)
 
-    # sheep coat variants: cream (base), grey, toffee-brown
-    save_strip("sheep_front_sheet.png", "sheep_front.png", 128)
-    save_strip("sheep_back_sheet.png", "sheep_back.png", 128)
-    save_strip("sheep_grey_front_sheet.png", "sheep_grey_front.png", 128)
-    save_strip("sheep_grey_back_sheet.png", "sheep_grey_back.png", 128)
-    save_strip("sheep_brown_front_sheet.png", "sheep_brown_front.png", 128)
-    save_strip("sheep_brown_back_sheet.png", "sheep_brown_back.png", 128)
+    # sheep: cream is the base coat; grey and toffee-brown are graded copies of
+    # the same 6-frame strips, so all coats share one geometry and animation.
+    coats = {
+        "": None,
+        "_grey": (0.756, 0.752, 0.855),
+        "_brown": (0.96, 0.88, 0.78),
+    }
+    for suffix, mul in coats.items():
+        for view in ("front", "back", "side"):
+            save_strip(
+                f"sheep_{view}_sheet.png",
+                f"sheep{suffix}_{view}.png",
+                128,
+                frames=frames,
+                tint=mul,
+            )
 
     # props: three rock silhouettes + a bush
     save_prop("rock_upright.png", "rock.png", 192)

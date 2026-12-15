@@ -83,7 +83,7 @@ P(t) = |(1/N) Σ unit(v_i)|            polarization  (0..1)
   bands of **seamless non-mirrored** generated terrain tiles, entities drawn as **upright
   animated billboards** whose bottom-centre (the feet) stands on the projected ground
   point, soft ground shadows, height/depth sort, scattered meadow decor.
-* Assets from `generate_image` → `tools/process_sprites.py` (chroma key, 4-frame strip
+* Assets from `generate_image` → `tools/process_sprites.py` (chroma key, 6-frame strip
   slicing + feet-baseline normalisation, seamless tile blend).
 * Input: pointer events (click/tap to move, drag to steer), keyboard (WASD/arrows, Space,
   R/P/M/Esc), touch bark button, pinch/wheel zoom. Camera follows dog.
@@ -177,15 +177,33 @@ against limits 90 / 150 / 180 / 280 / 200.
 
 * **Perspective-correct art**: every sprite is drawn from a slightly elevated 3/4 view
   matching the 2.5D camera (no top-down art), so it can be drawn upright as a billboard.
-* **Animation**: dog and sheep are 4-frame horizontal strips (run cycle / walk cycle) in
-  two views — front (moving toward the camera) and back (moving away). The pipeline
-  slices a sheet by alpha column clusters, normalises all frames into one cell with the
-  feet on a shared baseline, and writes a uniform strip. The renderer selects the view by
-  heading (`usesBack`), mirrors for the opposite horizontal component (`flipFor`), and
-  steps the frame from the entity's speed (`animFrames`: ~13 fps dog, ~7.5 fps sheep;
-  standing entities settle on frame 0). The dog (Ace) is a single character; the sheep
-  have three coat variants (cream, grey, toffee-brown) plus every 7th sheep rendered as a
-  smaller lamb.
+  The dog (Ace) is a **Belgian Malinois** (short fawn-tan coat, black mask, black erect
+  ears, black-tipped tail — no German Shepherd saddle), generated against a real breed
+  photo as the reference image.
+* **Animation**: dog and sheep are **6-frame** horizontal strips (run cycle / walk cycle)
+  in three views — front (moving toward the camera), back (moving away) and **side** (pure
+  horizontal travel, profile facing right, mirrored for leftward). The pipeline slices a
+  sheet into exactly 6 frames by alpha column clusters (and fails loudly if the count is
+  wrong), normalises all frames into one cell with the feet on a shared baseline, and
+  writes a uniform strip. The old 4-drawing sheets had large pose deltas between frames
+  (legs swinging across big angles) and the renderer snapped the phase back to frame 0
+  whenever a sheep slowed — together with unstabilised view/mirror switching that was the
+  flicker this replaces. Motion smoothness in the renderer:
+  * the gait phase is continuous and never snapped back to frame 0; the gait rate is
+    exponentially eased from the entity's speed, so speed dips slow the cycle instead of
+    jumping it (standing entities ease onto the nearest whole frame);
+  * frames are stepped cleanly (one drawing per interval) and the body gets a
+    gait-synced vertical bob — an alpha cross-dissolve between two independently drawn
+    poses double-exposed the silhouette (ghosting) instead of smoothing it, so it was
+    dropped; the smoothness comes from the coherent 6-frame cycle + eased rate;
+  * the view is chosen per sector (`viewOf`: heading 0/+x → side, +y → front, −y → back,
+    diagonals → front/back) with **hysteresis** (`VIEW_MARGIN` out of the boundary before
+    it switches — the switch itself is immediate, since dissolving two differently drawn
+    views double-exposed the silhouette); the mirror flag has its own hysteresis
+    (`FLIP_MARGIN`) so a jittery boids heading cannot strobe the sprite.
+  The sheep have three coat variants (cream, grey, toffee-brown) plus every 7th sheep
+  rendered as a smaller lamb; grey and brown are per-channel graded copies of the cream
+  strips (`tint_frames`) so all coats share one geometry and animation.
 * **Prop variants**: three rock silhouettes, two tree sizes (tree / bush); ground decor
   (grass tufts, daisies, dandelions, pebbles) is scattered deterministically per world by
   the renderer (render-only, never touches the sim).
@@ -210,11 +228,13 @@ against limits 90 / 150 / 180 / 280 / 200.
    * idle checks: idle dog times out, idle flock never self-pens on any level
    * pen hold time, required-fraction rule
 2. `node tests/render.test.mjs` (static server on an ephemeral port + `agent-browser`
-   in a dedicated session, 15 checks; exits 0/1)
+   in a dedicated session, 16 checks; exits 0/1)
    * boots with zero page errors; title screen; every asset in the manifest has pixels
    * flock drifts; a real pointer tap sets a steering target and the dog closes on it
-   * animation advances for the moving dog; sheets are 4-frame strips; view/mirror choice
-     per heading; coat variants selectable
+   * animation advances for the moving dog; every animation strip holds 6 separate frame
+     clusters (alpha column runs) — guards against merged frames; view/mirror choice per
+     heading including the pure-horizontal side view; view hysteresis (a heading
+     wobbling across a sector boundary causes 0 view switches); coat variants selectable
    * `#bark-btn` click fires a bark, starts the cooldown, widens the fear radius then decays
    * terrain tiles: wrap seam ≤ interior variation (no seam) and `mirror` diff > 4
      (not mirror-repeated)
@@ -233,3 +253,5 @@ against limits 90 / 150 / 180 / 280 / 200.
 4. input + HUD + level flow + audio, browser test green ✅ (15/15)
 5. mobile viewport pass, tuning, final screenshots ✅
 6. perspective-correct animated billboards + variants + non-mirrored seamless tiles ✅
+7. Malinois dog art, 6-frame strips, side-profile view, flicker-free animation
+   (crossfade + eased gait + view hysteresis) ✅

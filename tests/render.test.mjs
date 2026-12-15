@@ -121,8 +121,9 @@ async function main() {
       const keys = await js('return Object.keys(window.__ace.renderer.assets)');
       assert(keys.length >= 20, `only ${keys.length} assets loaded`);
       for (const need of [
-        'dog_front', 'dog_back', 'sheep_front', 'sheep_back',
-        'sheep_grey_front', 'sheep_grey_back', 'sheep_brown_front', 'sheep_brown_back',
+        'dog_front', 'dog_back', 'dog_side', 'sheep_front', 'sheep_back', 'sheep_side',
+        'sheep_grey_front', 'sheep_grey_back', 'sheep_grey_side',
+        'sheep_brown_front', 'sheep_brown_back', 'sheep_brown_side',
         'rock', 'rock2', 'tree', 'bush',
         'decor_grass', 'decor_daisy', 'decor_dandelion', 'decor_pebbles',
         'grass', 'pen', 'mud',
@@ -175,34 +176,84 @@ async function main() {
     });
 
     await test('run cycle advances while the dog is moving', async () => {
-      const a = await js('return window.__ace.renderer.animPhase.get(window.__ace.game.dog) || 0');
+      const a = await js('const st = window.__ace.renderer.anim.get(window.__ace.game.dog); return st ? st.phase : 0');
       await sleep(700);
-      const b = await js('return window.__ace.renderer.animPhase.get(window.__ace.game.dog) || 0');
+      const b = await js('const st = window.__ace.renderer.anim.get(window.__ace.game.dog); return st ? st.phase : 0');
       assert(b > a + 1, `animation phase stalled (${a.toFixed(2)} -> ${b.toFixed(2)})`);
-      const strip = await js(`const A = window.__ace.renderer.assets;
-        return [A.dog_front.width, A.dog_front.height, A.sheep_front.width].join(',')`);
-      const [fw, fh] = strip.split(',').map(Number);
-      assert(fw >= fh * 4 * 0.85, `dog_front is not a 4-frame strip (${fw}x${fh})`);
     });
 
-    await test('views pick front/back by heading and mirror leftward', async () => {
+    await test('every animation strip holds 6 separate frames (no merged frames)', async () => {
+      // A strip whose drawings were merged into fewer frames than it declares
+      // renders two animals / a cut frame at once and that reads as flicker, so
+      // count the alpha column clusters in the sheet itself.
+      const res = await js(`const A = window.__ace.renderer.assets;
+        const keys = ['dog_front', 'dog_back', 'dog_side', 'sheep_front', 'sheep_back', 'sheep_side',
+          'sheep_grey_front', 'sheep_grey_side', 'sheep_brown_back'];
+        const out = {};
+        for (const k of keys) {
+          const im = A[k];
+          const c = document.createElement('canvas');
+          c.width = im.width; c.height = im.height;
+          const x = c.getContext('2d');
+          x.drawImage(im, 0, 0);
+          const d = x.getImageData(0, 0, im.width, im.height).data;
+          let runs = 0, on = false;
+          for (let col = 0; col < im.width; col++) {
+            let any = false;
+            for (let row = 0; row < im.height && !any; row++) {
+              if (d[(row * im.width + col) * 4 + 3] > 12) any = true;
+            }
+            if (any && !on) { runs++; on = true; } else if (!any) on = false;
+          }
+          out[k] = runs;
+        }
+        return out;`);
+      for (const [k, n] of Object.entries(res)) {
+        assert(n === 6, `${k} has ${n} frame clusters, expected 6`);
+      }
+    });
+
+    await test('views pick front/back/side by heading, mirror, and hysteresis', async () => {
       const r = await js(`const R = window.__ace.renderer, A = R.assets;
+        const grey = { front: 'sheep_grey_front', back: 'sheep_grey_back', side: 'sheep_grey_side' };
         return {
-          downRightSheet: R.animSheet('dog', 1.2) === A.dog_front,
-          downLeftSheet: R.animSheet('dog', 2.0) === A.dog_front,
-          upRightSheet: R.animSheet('dog', -1.2) === A.dog_back,
-          upLeftSheet: R.animSheet('dog', -2.0) === A.dog_back,
+          downRight: R.animSheet('dog', 1.2) === A.dog_front,
+          downLeft: R.animSheet('dog', 2.0) === A.dog_front,
+          upRight: R.animSheet('dog', -1.2) === A.dog_back,
+          upLeft: R.animSheet('dog', -2.0) === A.dog_back,
+          right: R.animSheet('dog', 0) === A.dog_side,
+          left: R.animSheet('dog', Math.PI) === A.dog_side,
           flipDownRight: R.flipFor(1.2),
           flipDownLeft: R.flipFor(2.0),
           flipUpRight: R.flipFor(-1.2),
           flipUpLeft: R.flipFor(-2.0),
-          grey: R.animSheet('sheep', 1.2, { front: 'sheep_grey_front', back: 'sheep_grey_back' }) === A.sheep_grey_front,
+          flipRight: R.flipFor(0),
+          flipLeft: R.flipFor(Math.PI),
+          greySide: R.animSheet('sheep', 0, grey) === A.sheep_grey_side,
+          greyFront: R.animSheet('sheep', 1.2, grey) === A.sheep_grey_front,
         }`);
-      assert(r.downRightSheet && r.downLeftSheet, 'moving toward the camera should use the front sheet');
-      assert(r.upRightSheet && r.upLeftSheet, 'moving away should use the back sheet');
+      assert(r.downRight && r.downLeft, 'moving toward the camera should use the front sheet');
+      assert(r.upRight && r.upLeft, 'moving away should use the back sheet');
+      assert(r.right && r.left, 'pure horizontal travel should use the side profile sheet');
       assert(!r.flipDownRight && r.flipDownLeft, 'front sheet should mirror only when running left');
       assert(r.flipUpRight && !r.flipUpLeft, 'back sheet should mirror only when running right');
-      assert(r.grey, 'sheep coat variants are not selectable');
+      assert(!r.flipRight && r.flipLeft, 'side profile should mirror only when running left');
+      assert(r.greySide && r.greyFront, 'sheep coat variants are not selectable');
+
+      // hysteresis: a heading wobbling just across the front/side boundary must
+      // not flip the view back and forth every frame
+      const h = await js(`const R = window.__ace.renderer;
+        const e = { h: 0 };
+        const st = R.animState(e);
+        let switches = 0, prev = null;
+        for (let i = 0; i < 60; i++) {
+          e.h = 0.78 + (i % 2 ? 0.05 : -0.05); // 0.73..0.83 rad, straddling 45 deg
+          const v = R.viewFor(st, e.h);
+          if (prev !== null && v !== prev) switches++;
+          prev = v;
+        }
+        return switches;`);
+      assert(h === 0, `view flickered ${h} times while the heading wobbled at the sector edge`);
     });
 
     await test('bark button fires a bark and starts the cooldown', async () => {

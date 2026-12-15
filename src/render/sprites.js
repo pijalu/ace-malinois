@@ -2,17 +2,22 @@
 // once at boot; nothing here blocks the simulation.
 
 export const ASSETS = {
-  // 4-frame animation strips; the renderer picks front/back by heading and
-  // mirrors horizontally for leftward motion.
+  // 6-frame animation strips; the renderer picks front/back/side by heading
+  // (side is the profile facing right) and mirrors horizontally for leftward
+  // motion.
   dog_front: 'assets/sprites/dog_front.png',
   dog_back: 'assets/sprites/dog_back.png',
+  dog_side: 'assets/sprites/dog_side.png',
   sheep_front: 'assets/sprites/sheep_front.png',
   sheep_back: 'assets/sprites/sheep_back.png',
-  // sheep coat variants (same rig, different wool)
+  sheep_side: 'assets/sprites/sheep_side.png',
+  // sheep coat variants (same 6-frame geometry, graded wool)
   sheep_grey_front: 'assets/sprites/sheep_grey_front.png',
   sheep_grey_back: 'assets/sprites/sheep_grey_back.png',
+  sheep_grey_side: 'assets/sprites/sheep_grey_side.png',
   sheep_brown_front: 'assets/sprites/sheep_brown_front.png',
   sheep_brown_back: 'assets/sprites/sheep_brown_back.png',
+  sheep_brown_side: 'assets/sprites/sheep_brown_side.png',
   // prop variants
   rock: 'assets/sprites/rock.png',
   rock2: 'assets/sprites/rock2.png',
