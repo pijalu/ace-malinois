@@ -1,5 +1,7 @@
 # ACE: Malinois
 
+[![CI](https://github.com/pijalu/ace-malinois/actions/workflows/ci.yml/badge.svg)](https://github.com/pijalu/ace-malinois/actions/workflows/ci.yml)
+
 An HTML5 2.5D sheep-herding game. You are a Belgian Malinois: flank the flock,
 bark (with a recharging fear radius) and drive the sheep through the gate into
 the pen. Boids-family flocking simulation, multi-level progression, and every
