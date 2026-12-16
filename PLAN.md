@@ -74,6 +74,12 @@ P(t) = |(1/N) Σ unit(v_i)|            polarization  (0..1)
    toward the gate) so a straggler slides along the fence to the gap instead of pinning.
 8. **Calm grazing**: without dog pressure sheep amble at `calmSpeed` with extra milling
    noise (`calmWander`); the dog is barred from entering the pen (`resolvePenForDog`).
+9. **Configurable cohesion**: `cohesion` in [0,1] derives local attraction, long-range
+   regrouping strength and regrouping range. Campaign levels reduce it as flock size
+   rises; Free Roam exposes it directly.
+10. **Local gate invitation**: recently panicked sheep within `penAttractRadius` of an
+   open gate aim just inside it. The panic threshold and short range prevent an
+   untouched idle flock from completing a level on its own.
 
 ## 2. Stack & constraints
 
@@ -103,7 +109,8 @@ src/sim/sheep.js        sheep state factory (pos, heading, panic, penned)
 src/sim/flock.js        the model above, one fixed step
 src/sim/dog.js          dog kinematics, target seeking, bark + cooldown
 src/sim/metrics.js      cohesion / polarization / elongation / inPen count
-src/sim/levels.js       5 levels (flock size, layout, obstacles, pen, timer, bark cd)
+src/sim/levels.js       7 levels (flock size, cohesion, layout, pen, timer, bark cd)
+src/sim/modes.js        normalized Free Roam / Zen configuration + open level factory
 src/sim/game.js         Game aggregate: fixed-step update, win/lose, level flow (headless)
 src/render/sprites.js   asset loading + registry
 src/render/camera.js    projection, follow, zoom, world<->screen
@@ -126,7 +133,7 @@ screenshots/            validation screenshots
 |---|---|---|
 | `perception` | 145 | neighbour query radius |
 | `k` | 7 | nearest neighbours considered |
-| `nAtt` / `wAtt` | 3 / 1.0 | attraction count / weight |
+| `nAtt` / `wAtt` | 3 / 1.0 base | attraction count / base weight |
 | `nAli` / `wAli` | 2 / 0.6 | alignment count / weight |
 | `dRep` / `wRep` | 34 / 0.95 | personal space radius / weight |
 | `α` | 0.55 | heading inertia (previous heading) |
@@ -140,7 +147,12 @@ screenshots/            validation screenshots
 | `calmSpeed` / `calmWander` | 0.3 / 1.8 | grazing factor / calm milling noise |
 | `panicGain` / `panicDecay` / `panicSpread` | 2.6 / 0.85 / 1.7 | liquid fear waves |
 | `panicSpeed` / `panicNoise` / `panicCohesionLoss` | 0.75 / 0.9 / 0.45 | panic effects |
-| `wLong` / `longRange` | 0.55 / 105 | always-on flock re-consolidation pull |
+| `cohesion` | 0.85 default; 1.0 → 0.4 campaign | configurable social cohesion |
+| derived attraction | `wAtt × (0.65 + 0.85c)` | nearby social pull |
+| `wLong` / `longRange` | 0.55 / 105 base | base long-range regrouping pull / range |
+| derived regrouping | `wLong × (0.35 + 1.65c)` / `longRange × (1.3 − 0.6c)` | cohesion-scaled pull / range |
+| `penAttraction` / `penAttractRadius` | 1.6 / 150 | local open-gate invitation / radius |
+| `penEntryPanic` / `penEntryDepth` | 0.04 / 36 | recent-pressure threshold / inside-gate target |
 | `edgeMargin` / `wWall` | 95 / 2.2 | world-edge avoidance band / weight |
 | `fenceFunnel` | 16 | gate-seeking tangent band around the pen fence |
 | `pressure` | 0.55 | positional overlap resolution (incompressibility) |
@@ -153,26 +165,30 @@ screenshots/            validation screenshots
 
 ## 5. Levels
 
-| # | name | sheep | required | time | twist |
+| # | name | sheep / cohesion | required | time | twist |
 |---|---|---|---|---|---|
-| 1 | First Drive | 14 | 100% | 90 s | open field, wide gate |
-| 2 | Narrow Gate | 24 | 90% | 150 s | 6 rock/tree obstacles squeeze the lane |
-| 3 | The Creek | 34 | 90% | 180 s | mud band (viscosity) crosses the drive line |
-| 4 | Scatter | 44 | 92% | 280 s | 9 obstacles, densest field |
-| 5 | Storm | 56 | 95% | 200 s | wind + gusts, small pen, smaller fear radius |
+| 1 | First Drive | 8 / 1.0 | 100% | 120 s | close flock, open field, widest gate |
+| 2 | Narrow Gate | 14 / 0.9 | 90% | 180 s | 6 rock/tree obstacles squeeze the lane |
+| 3 | The Creek | 20 / 0.8 | 90% | 220 s | mud band (viscosity) crosses the drive line |
+| 4 | Scatter | 28 / 0.7 | 92% | 300 s | 3 groups and 9 obstacles |
+| 5 | Storm | 36 / 0.6 | 95% | 250 s | wind + gusts, smaller fear radius |
+| 6 | Long Meadow | 44 / 0.5 | 92% | 320 s | 2 groups, longer drive, mud |
+| 7 | Grand Drive | 52 / 0.4 | 95% | 360 s | largest authored flock, mud + wind |
 
 Levels unlock sequentially; selection screen shows lock state; progress persisted in
 `localStorage` (`ace.malinois.progress.v1`).
 
-Solvability (seeded auto-dog, `tests/sim.test.mjs`): every level is winnable on seeds
-1 / 7 / 99 / 555 / 2024 / 31337; worst observed times 20 s / 87 s / 79 s / 176 s / 38 s
-against limits 90 / 150 / 180 / 280 / 200.
+Solvability (seeded auto-dog, `tests/sim.test.mjs`): all seven levels win on seeds
+2024 and 7. Current worst observed times are 9.3 / 18.2 / 17.3 / 24.9 / 26.0 /
+35.3 / 29.4 seconds against limits 120 / 180 / 220 / 300 / 250 / 320 / 360.
 
 ## 6. Win / lose flow
 
 * Win: `inPen >= required` continuously for `holdTime` → overlay, unlock next, stars by
   remaining time.
-* Lose: timer reaches 0 → overlay with retry.
+* Lose: a finite timer reaches 0 → overlay with retry. A zero-duration custom mode is
+  timeless (`timeLeft = null`), never an immediate loss. Zen is always timeless.
+* Custom-mode completion does not change campaign unlocks or best-time records.
 
 ## 7. Asset pipeline
 
@@ -230,19 +246,21 @@ against limits 90 / 150 / 180 / 280 / 200.
 
 ## 8. Validation
 
-1. `node tests/sim.test.mjs` (headless, deterministic seeded RNG, 27 checks)
+1. `node tests/sim.test.mjs` (headless, deterministic seeded RNG, 32 checks)
    * stability: no NaN/Inf, all sheep in bounds, 30 s sim
    * fear response: dog in range → radial separation grows; outside range → no effect
    * bark: displacement with bark > displacement without bark; cooldown blocks re-bark
    * flock metrics: cohesive + polarised during a drive (C small, P > 0.6)
    * no stacking (positional pressure)
    * fence/gate: sheep cannot cross pen fence except through the gate
-   * level solvability: seeded auto-dog (`computeAutoInput`, paper `Pdrive`) wins all 5
+   * level solvability: seeded auto-dog (`computeAutoInput`, paper `Pdrive`) wins all 7
      levels within their time limit
+   * configurable cohesion regroups a split flock; recent-pressure gate invitation enters
+   * seven-level count/cohesion scaling; Free Roam settings and Zen's lack of timeout
    * idle checks: idle dog times out, idle flock never self-pens on any level
    * pen hold time, required-fraction rule
 2. `node tests/render.test.mjs` (static server on an ephemeral port + `agent-browser`
-   in a dedicated session, 28 checks; exits 0/1)
+   in a dedicated session, 32 checks; exits 0/1)
    * boots with zero page errors; title screen; every asset in the manifest has pixels
    * flock drifts; a real pointer tap sets a steering target and the dog closes on it
    * animation advances for the moving dog; every animation strip holds 6 separate frame
@@ -259,8 +277,9 @@ against limits 90 / 150 / 180 / 280 / 200.
    * level switch loads the next world; autopilot wins level 1 (pen screenshot)
    * mobile 390×844 portrait: no overflow, canvas fills screen, bark button reachable;
      landscape 844×390
+   * Free Roam sliders configure count, cohesion and time; Zen shows ∞ and cannot time out
    * writes `screenshots/00-title.png`, `01-desktop.png`, `02-pen.png`, `03-mobile.png`,
-     `04-mobile-land.png`
+     `04-mobile-land.png`, `08-free-roam.png`, `09-zen.png`, `10-mobile-free-roam.png`
 3. Manual visual review of screenshots (`read` with image) before sign-off.
 
 ## 9. Milestones
@@ -395,21 +414,21 @@ As built (`src/render/ambient.js`, `src/ui/quips.js`):
 `src/sim/generator.js`: `generateLevel(index, seed)` returns a level object with
 exactly the shape of the hand-authored `LEVELS` entries, so `createWorld`,
 `Game`, the renderer and the tests need no new code path. `levelAt(index, seed)`
-in `levels.js` serves authored levels 1-5 and generates everything past them.
+in `levels.js` serves authored levels 1-7 and generates everything past them.
 
 * Deterministic PRNG seeded from `(seed >>> 0) + index * 7919`.
-* Scales world size, flock size (14 → 40), 1-2 start clusters, pen size/gate,
-  obstacle count (4-6), an optional mud pond (every 3rd level), `requiredPct`
-  (0.9, 0.92 from index 9) and the clock with the index.
+* Scales world size, flock size (56 → 64), cohesion (0.5 → 0.2), 1-2 start
+  clusters, pen size/gate, obstacle count (4-6), an optional mud pond (every 3rd
+  level), `requiredPct` (0.9, 0.92 from index 9) and the clock with the index.
 * **Fairness by construction**: obstacles are rejection-sampled to stay out of
   the flock→gate corridor (clearance 260 + r), out of the pen and its apron, away
   from the field edge and from each other.
 * **No wind in generated fields.** Measured: the wind term is added straight to
   the heading vector, and with it small flocks were blown off the drive — the
   autopilot stall was reproduced and then eliminated by removing wind.
-* The clock is calibrated against the autopilot, not guessed: 112 autopilot runs
-  (indexes 5-20 × 7 seeds) all win with `time = 50 + 4.5 × sheep + 2 × (index-5)`,
-  worst slack 1.12×.
+* The clock retains the measured per-sheep margin, with the seven-authored-level
+  offset: `time = 50 + 4.5 × sheep + 2 × (index-7)`, clamped to 90–420 seconds.
+  Current regressions win generated indexes 7, 9 and 12 on seed 2024.
 * `?seed=1234` replays the same endless meadows; the HUD shows the generated name
   (`Endless · <place>`). Endless levels never end the run: winning always offers
   `Next`.
@@ -428,7 +447,7 @@ in `levels.js` serves authored levels 1-5 and generates everything past them.
 
 ### 10.6 Validation (v2 additions)
 
-Headless (`tests/sim.test.mjs`, 27 checks):
+Headless (`tests/sim.test.mjs`, 32 checks):
 
 * direction table: every 45° heading → (sheet, flip); mirror symmetry; the
   hysteresis band holds 60 wobbling samples at the sector edge and a real turn
@@ -438,11 +457,11 @@ Headless (`tests/sim.test.mjs`, 27 checks):
   to the previous pose; stationary sheep reach `graze`, `look`, `lie`; ambling,
   panic and sprinting forbid lying; `disturbed()` gets a free lying sheep up. A full
   flock clears the gate, avoids deep overlaps and remains stationary once rested.
-* generator: same seed → identical level; different seeds differ; indexes 5-16 all
+* generator: same seed → identical level; different seeds differ; indexes 7-18 all
   have a left-facing gate, flock on the left, obstacles inside the field, clear
   of the pen and of the 260-unit corridor; the autopilot wins three of them.
 
-Browser (`tests/render.test.mjs`, 26 checks):
+Browser (`tests/render.test.mjs`, 32 checks):
 
 * every pose/ambient sheet is in the manifest, loads, and slices into its
   declared frame count (alpha-column clusters counted in the page).
@@ -476,3 +495,28 @@ persists mute under `ace.malinois.muted.v1`; win/lose/click synth cues remain.
 4. ambient life + quips
 5. seeded generator + endless play + `?seed=`
 6. tests, screenshots, PLAN/README, PR → CI → merge to `main` (Pages deploy)
+
+## 11. Flock reliability and game variety (v3)
+
+The opening flock drops from 14 sheep at 90 seconds to eight sheep at 120 seconds,
+with a tighter spawn and maximum cohesion. Seven authored levels then increase
+count and reduce cohesion in measured steps; generated fields continue at 56–64
+sheep. The same normalized configuration powers Free Roam and Zen, so custom
+modes reuse the deterministic simulation rather than maintaining a second ruleset.
+
+Free Roam exposes 4–60 sheep, cohesion from 0–1 and a 0–600 second timer. Zero
+means `timeLeft = null` and disables timeout loss. Zen always uses that timeless
+path with ten sheep and cohesion 1. Custom wins have their own completion overlay
+and never mutate campaign unlocks or best times.
+
+Regrouping scales nearby attraction and long-range pull. Gate entry gets a local
+invitation only when a sheep is near the gate and retains recent panic, so the
+last approach is forgiving while idle-flock regressions still prove that herding
+is required. Scatter's dog starts away from the automatic drive line after a
+measured idle self-penning failure.
+
+The follow-up design review lives in [docs/CREATIVE_OPTIONS.md](docs/CREATIVE_OPTIONS.md).
+It recommends a daily seeded drive, tutorial objectives, optional field
+challenges and a readability pass; larger command, sorting and weather systems
+require isolated spikes. Punitive survival systems, grind and backend-dependent
+social features are explicitly deferred.

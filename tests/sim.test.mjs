@@ -184,6 +184,24 @@ test('metrics: driven flock is cohesive and polarised (paper Fig.1 trends)', () 
   assert.ok(meanP > 0.55, `polarization high (>0.55), got ${meanP.toFixed(2)}`);
 });
 
+test('flock: stronger cohesion regroups a split flock more effectively', () => {
+  function dispersedAfterRegroup(cohesion) {
+    const level = { ...LEVELS[0], obstacles: [], pen: { x: 5000, y: 5000, w: 10, h: 10 } };
+    const { sheep, state } = rig({ level, seed: 17, params: { cohesion, noise: 0.04, calmWander: 0.4 } });
+    const positions = [[460, 330], [500, 390], [540, 450], [820, 330], [780, 390], [740, 450]];
+    for (const [x, y] of positions) sheep.push(createSheep(x, y, makeRng(1), 0));
+    state.dog.x = 40;
+    state.dog.y = 40;
+    step(state, 60 * 10);
+    const cx = sheep.reduce((sum, s) => sum + s.x, 0) / sheep.length;
+    const cy = sheep.reduce((sum, s) => sum + s.y, 0) / sheep.length;
+    return sheep.reduce((sum, s) => sum + Math.hypot(s.x - cx, s.y - cy), 0) / sheep.length;
+  }
+  const strong = dispersedAfterRegroup(1);
+  const weak = dispersedAfterRegroup(0);
+  assert.ok(strong < weak * 0.8, `strong cohesion ${strong.toFixed(1)} vs weak ${weak.toFixed(1)}`);
+});
+
 test('metrics: collide-free pressure keeps sheep from stacking', () => {
   const g = new Game(0, { seed: 21 });
   g.start();
@@ -262,6 +280,64 @@ function resolveFenceSafe(world, s, r) {
   }
   return false;
 }
+
+test('pen: a recently pressured sheep willingly turns through the open gate', () => {
+  const level = { ...LEVELS[0], obstacles: [] };
+  const { world, sheep, state } = rig({ level, params: { noise: 0, calmWander: 0 } });
+  const s = createSheep(world.gatePoint.x - 85, world.gatePoint.y, makeRng(4), Math.PI);
+  s.panic = 0.4;
+  sheep.push(s);
+  state.dog.x = 40;
+  state.dog.y = 40;
+  step(state, 60 * 8);
+  assert.ok(s.penned && inPen(world.pen, s.x, s.y), `sheep missed the open gate at ${s.x.toFixed(1)},${s.y.toFixed(1)}`);
+});
+
+test('progression: a gentler opening grows across seven increasingly independent flocks', () => {
+  const expectedCounts = [8, 14, 20, 28, 36, 44, 52];
+  assert.ok(LEVELS.length >= expectedCounts.length, `only ${LEVELS.length} authored levels`);
+  assert.equal(LEVELS[0].clusters[0].n, expectedCounts[0], 'opening flock must be smaller');
+  assert.ok(LEVELS[0].clusters[0].r <= 75, 'opening flock must start close together');
+  assert.ok(LEVELS[0].time >= 120, 'opening clock should allow time to learn');
+  for (let i = 0; i < expectedCounts.length; i++) {
+    const level = LEVELS[i];
+    const count = level.clusters.reduce((sum, c) => sum + c.n, 0);
+    assert.equal(count, expectedCounts[i], `level ${i + 1} sheep count`);
+    assert.ok(level.params.cohesion >= 0 && level.params.cohesion <= 1, `level ${i + 1} cohesion`);
+    if (i > 0) {
+      assert.ok(level.params.cohesion < LEVELS[i - 1].params.cohesion, `level ${i + 1} must be less cohesive`);
+    }
+  }
+});
+
+test('modes: free-roam applies flock count, cohesion and optional time limit', () => {
+  const g = new Game(0, { seed: 5, mode: 'free-roam', sheepCount: 18, cohesion: 0.42, timeLimit: 90 });
+  assert.equal(g.level.mode, 'free-roam');
+  assert.equal(g.sheep.length, 18);
+  assert.equal(g.params.cohesion, 0.42);
+  assert.equal(g.level.time, 90);
+  assert.equal(g.timeLeft, 90);
+  assert.equal(g.snapshot().timeless, false);
+  const untimed = new Game(0, { mode: 'free-roam', timeLimit: 0 });
+  assert.equal(untimed.snapshot().timeless, true);
+  assert.equal(untimed.snapshot().timeLeft, null);
+});
+
+test('modes: Zen keeps simulating without a countdown or timeout loss', () => {
+  const g = new Game(0, { seed: 5, mode: 'zen' });
+  assert.equal(g.level.mode, 'zen');
+  assert.equal(g.level.time, 0);
+  assert.equal(g.timeLeft, null);
+  g.start();
+  for (let i = 0; i < 120; i++) g.update(DT, {});
+  assert.ok(g.time >= 1.9, 'Zen simulation time still advances');
+  g.time = 100000;
+  g.update(DT, {});
+  assert.equal(g.status, STATUS.PLAYING, 'Zen must never time out');
+  assert.equal(g.timeLeft, null);
+  assert.equal(g.snapshot().timeless, true);
+  assert.ok(!g.events.some((event) => event.type === 'lost'), 'Zen emitted a timeout loss');
+});
 
 // --------------------------------------------------------- level solvability
 const solvability = [];
@@ -412,8 +488,8 @@ test('flow: win requires the flock to be held inside the pen for holdTime', () =
 
 test('flow: required fraction is enforced (level 2 needs 90%, not 100%)', () => {
   const g = new Game(1, { seed: 13 });
-  assert.equal(g.required, Math.ceil(24 * 0.9));
-  assert.equal(g.required, 22);
+  assert.equal(g.required, Math.ceil(14 * 0.9));
+  assert.equal(g.required, 13);
 });
 
 test('pen: sheep clear the gate, reach separate rest spots and stop moving', () => {

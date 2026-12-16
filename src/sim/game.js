@@ -7,6 +7,7 @@ import { createDog, stepDog } from './dog.js';
 import { stepFlock } from './flock.js';
 import { LEVELS, levelAt } from './levels.js';
 import { computeMetrics } from './metrics.js';
+import { createModeLevel } from './modes.js';
 import { makeParams } from './params.js';
 import { spawnCluster } from './sheep.js';
 import { Grid } from './spatial.js';
@@ -22,13 +23,15 @@ export const STATUS = {
 export class Game {
   constructor(levelIndex = 0, opts = {}) {
     this.seed = opts.seed !== undefined ? opts.seed : 1337;
+    this.mode = opts.mode || 'campaign';
+    this.modeOptions = { ...opts, mode: this.mode };
     this.levelIndex = 0;
     this.events = [];
     this.loadLevel(levelIndex);
   }
 
   loadLevel(index) {
-    const level = levelAt(index, this.seed);
+    const level = this.mode === 'campaign' ? levelAt(index, this.seed) : createModeLevel(this.modeOptions);
     this.level = level;
     this.levelIndex = index;
     this.params = makeParams({ ...level.params, barkCooldown: level.barkCooldown });
@@ -60,7 +63,7 @@ export class Game {
     this.required = Math.ceil(this.sheep.length * level.requiredPct);
     this.status = STATUS.READY;
     this.time = 0;
-    this.timeLeft = level.time;
+    this.timeLeft = level.time > 0 ? level.time : null;
     this.holdTimer = 0;
     this.metrics = computeMetrics(this.sheep, this.world.pen);
     this.stats = { barks: 0, peakPanic: 0, peakInPen: 0, dogDistance: 0 };
@@ -85,7 +88,7 @@ export class Game {
     }
     this.world.time += dt;
     this.time += dt;
-    this.timeLeft = Math.max(0, this.level.time - this.time);
+    if (this.timeLeft !== null) this.timeLeft = Math.max(0, this.level.time - this.time);
     this.stepDogAndFlock(dt, input);
     this.stepOutcome(dt);
     return this;
@@ -128,7 +131,7 @@ export class Game {
     } else {
       this.holdTimer = 0;
     }
-    if (this.status === STATUS.PLAYING && this.timeLeft <= 0) {
+    if (this.status === STATUS.PLAYING && this.timeLeft !== null && this.timeLeft <= 0) {
       this.status = STATUS.LOST;
       this.events.push({ type: 'lost' });
     }
@@ -139,7 +142,10 @@ export class Game {
     return {
       level: this.levelIndex + 1,
       name: this.level.name,
+      mode: this.level.mode || 'campaign',
       status: this.status,
+      timeless: this.timeLeft === null,
+      timeLimit: this.level.time,
       sheep: this.sheep.length,
       inPen: this.metrics.inPen,
       required: this.required,

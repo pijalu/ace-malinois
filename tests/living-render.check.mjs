@@ -11,6 +11,8 @@ async function checkDogPoses(test, js) {
       const ctx = R.ctx;
       const original = ctx.drawImage;
       const previousSpeed = d.speed;
+      // Compare poses against the canonical first stride, not a random live gait phase.
+      R.actors.stateOf(d, 'dog').cycle = 0;
       const out = [];
       const poses = ['run', 'stand', 'sit', 'look', 'lie', 'sleep', 'scratch', 'sniff', 'bark'];
       try {
