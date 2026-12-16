@@ -4,6 +4,9 @@
 // heuristic, and win/lose flow.
 
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Game, STATUS } from '../src/sim/game.js';
 import { LEVELS, levelAt } from '../src/sim/levels.js';
 import { generateLevel } from '../src/sim/generator.js';
@@ -17,7 +20,9 @@ import { createSheep } from '../src/sim/sheep.js';
 import { stepFlock } from '../src/sim/flock.js';
 import { createDog } from '../src/sim/dog.js';
 import { Grid } from '../src/sim/spatial.js';
+import { ASSETS } from '../src/render/sprites.js';
 
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DT = 1 / 60;
 let passed = 0;
 const failures = [];
@@ -406,6 +411,15 @@ test('flow: required fraction is enforced (level 2 needs 90%, not 100%)', () => 
 });
 
 // ---------------------------------------------------------------- living world
+test('assets: every file the manifest names exists on disk', () => {
+  // The Pages build is driven by this manifest, and the v1 sprite names going
+  // stale is exactly what broke the deploy — so the manifest is checked here.
+  for (const [key, rel] of Object.entries(ASSETS)) {
+    const file = path.join(ROOT, rel);
+    assert.ok(fs.existsSync(file), `asset '${key}' is missing: ${rel}`);
+  }
+});
+
 test('direction: eight sectors, five sheets, mirrored leftward half', () => {
   const expected = [
     ['side', false],
