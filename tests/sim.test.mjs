@@ -345,6 +345,11 @@ test('generator: fields are fair — corridor clear, obstacles inside, pen valid
       assert.ok(!inPenArea, `index ${index}: obstacle overlaps the pen`);
       const d = distToSegment(o.x, o.y, cx, cy, gate.x, gate.y);
       assert.ok(d > 260, `index ${index}: obstacle blocks the drive corridor (${d.toFixed(0)} units)`);
+      for (const m of lv.mud) {
+        const dx = (o.x - m.cx) / (m.rx + o.r);
+        const dy = (o.y - m.cy) / (m.ry + o.r);
+        assert.ok(dx * dx + dy * dy >= 1, `index ${index}: obstacle stands in a mud pond`);
+      }
     }
   }
 });
