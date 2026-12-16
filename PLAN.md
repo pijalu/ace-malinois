@@ -185,12 +185,17 @@ against limits 90 / 150 / 180 / 280 / 200.
   ears, black-tipped tail — no German Shepherd saddle), generated against a real breed
   photo as the reference image.
 * **Animation**: dog and sheep are **6-frame** horizontal strips (run cycle / walk cycle)
-  in three views — front (moving toward the camera), back (moving away) and **side** (pure
-  horizontal travel, profile facing right, mirrored for leftward). The pipeline slices a
+  in five views — front, back, side and front/back three-quarter; the four leftward
+  sectors reuse the side/three-quarter drawings mirrored. The pipeline slices a
   sheet into exactly 6 frames by alpha column clusters (and fails loudly if the count is
   wrong), normalises all frames into one cell with a shared ground baseline, and
   writes a uniform strip. Idle poses share a foot baseline; run poses preserve the source
   sheet's airborne vertical offsets (flattening them caused a measured 48px head bounce).
+  The regenerated Malinois keeps one head/torso scale through each gait: frames 4–6
+  exchange the near/far shaded leads of frames 1–3, rear support swaps left/right, and
+  the gathered frames retain low airborne paw clearance. Idle cell heights are calibrated
+  against the side run's dark ear/muzzle envelope, so sitting, lying and sleeping are
+  lower through anatomy rather than by shrinking the dog.
   The old 4-drawing sheets had large pose deltas between frames
   (legs swinging across big angles) and the renderer snapped the phase back to frame 0
   whenever a sheep slowed — together with unstabilised view/mirror switching that was the
@@ -225,7 +230,7 @@ against limits 90 / 150 / 180 / 280 / 200.
 
 ## 8. Validation
 
-1. `node tests/sim.test.mjs` (headless, deterministic seeded RNG, 13 checks)
+1. `node tests/sim.test.mjs` (headless, deterministic seeded RNG, 27 checks)
    * stability: no NaN/Inf, all sheep in bounds, 30 s sim
    * fear response: dog in range → radial separation grows; outside range → no effect
    * bark: displacement with bark > displacement without bark; cooldown blocks re-bark
@@ -237,13 +242,17 @@ against limits 90 / 150 / 180 / 280 / 200.
    * idle checks: idle dog times out, idle flock never self-pens on any level
    * pen hold time, required-fraction rule
 2. `node tests/render.test.mjs` (static server on an ephemeral port + `agent-browser`
-   in a dedicated session, 16 checks; exits 0/1)
+   in a dedicated session, 28 checks; exits 0/1)
    * boots with zero page errors; title screen; every asset in the manifest has pixels
    * flock drifts; a real pointer tap sets a steering target and the dog closes on it
    * animation advances for the moving dog; every animation strip holds 6 separate frame
      clusters (alpha column runs) — guards against merged frames; view/mirror choice per
      heading including the pure-horizontal side view; view hysteresis (a heading
      wobbling across a sector boundary causes 0 view switches); coat variants selectable
+   * dog gait: head line ≤10px, paw travel ≥8px, upper-body area variation ≤10%,
+     visible-height variation ≤25%; opposite-phase side silhouettes overlap ≥70% while
+     exchanging shaded leads, rear mirrored overlap ≥80%; anatomical head scale differs
+     ≤5% across idle poses and ≤10% between frames of any one pose
    * `#bark-btn` click fires a bark, starts the cooldown, widens the fear radius then decays
    * terrain tiles: wrap seam ≤ interior variation (no seam) and `mirror` diff > 4
      (not mirror-repeated)

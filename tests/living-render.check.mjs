@@ -49,7 +49,7 @@ async function checkDogPoses(test, js) {
     const invisible = samples.filter((s) => s.invisible);
     assert.deepEqual(invisible, [], `invisible dog samples: ${JSON.stringify(invisible)}`);
     for (const s of samples) {
-      const expected = { sit: 70, lie: 66, scratch: 70, sniff: 80, sleep: 56 }[s.pose] || 88;
+      const expected = { stand: 84, look: 84, bark: 84, sit: 84, lie: 71, scratch: 80, sniff: 80, sleep: 62 }[s.pose] || 88;
       assert(Math.abs(s.cellHeight - expected) < 0.01,
         `${s.pose}/${s.sector} cell height ${s.cellHeight.toFixed(1)}, expected ${expected}`);
     }
@@ -123,33 +123,137 @@ async function checkAnimationCadence(test, js) {
 }
 
 async function checkGaitStability(test, js) {
-  await test('dog gait keeps a steady head line and preserves airborne paw poses', async () => {
+  await test('dog gait preserves head scale, body proportions and airborne paws', async () => {
     const views = await js(`const A = window.__ace.renderer.assets;
       const out = {};
       for (const view of ['side', 'fq', 'front', 'bq', 'back']) {
         const img = A['dog_run_' + view];
-        const fw = img.width / 6;
+        const fw = img.width / 6, cw = Math.ceil(fw);
         const c = document.createElement('canvas');
-        c.width = fw; c.height = img.height;
+        c.width = cw; c.height = img.height;
         const x = c.getContext('2d');
-        const tops = [], feet = [];
+        const tops = [], feet = [], heights = [], headAreas = [];
         for (let frame = 0; frame < 6; frame++) {
-          x.clearRect(0, 0, fw, img.height);
-          x.drawImage(img, frame * fw, 0, fw, img.height, 0, 0, fw, img.height);
-          const d = x.getImageData(0, 0, fw, img.height).data;
-          let top = img.height, foot = -1;
-          for (let yy = 0; yy < img.height; yy++) for (let xx = 0; xx < fw; xx++) {
-            if (d[(yy * fw + xx) * 4 + 3] > 12) { top = Math.min(top, yy); foot = Math.max(foot, yy); }
+          x.clearRect(0, 0, cw, img.height);
+          x.drawImage(img, frame * fw, 0, fw, img.height, 0, 0, cw, img.height);
+          const d = x.getImageData(0, 0, cw, img.height).data;
+          let top = img.height, foot = -1, headArea = 0;
+          for (let yy = 0; yy < img.height; yy++) for (let xx = 0; xx < cw; xx++) {
+            if (d[(yy * cw + xx) * 4 + 3] > 12) {
+              top = Math.min(top, yy); foot = Math.max(foot, yy);
+              if (yy < img.height * 0.35) headArea++;
+            }
           }
-          tops.push(top); feet.push(foot);
+          tops.push(top); feet.push(foot); heights.push(foot - top + 1); headAreas.push(headArea);
         }
         out[view] = { headRange: Math.max(...tops) - Math.min(...tops),
-          pawRange: Math.max(...feet) - Math.min(...feet) };
+          pawRange: Math.max(...feet) - Math.min(...feet),
+          heightRange: (Math.max(...heights) / Math.min(...heights) - 1) * 100,
+          headAreaRange: (Math.max(...headAreas) / Math.min(...headAreas) - 1) * 100 };
       }
       return out;`);
     for (const [view, r] of Object.entries(views)) {
       assert(r.headRange <= 10, `${view} head bounces ${r.headRange}px from flattened airborne frames`);
       assert(r.pawRange >= 8, `${view} airborne paws were flattened onto the ground (${r.pawRange}px)`);
+      assert(r.headAreaRange <= 10, `${view} head/upper-body area changes ${r.headAreaRange.toFixed(1)}%`);
+      assert(r.heightRange <= 25, `${view} visible body height changes ${r.heightRange.toFixed(1)}%`);
+    }
+  });
+}
+
+async function checkBilateralGait(test, js) {
+  await test('side and rear gait retain anatomy while exchanging left and right leads', async () => {
+    const views = await js(`const A = window.__ace.renderer.assets;
+      const out = {};
+      for (const view of ['side', 'back']) {
+        const img = A['dog_run_' + view], fw = img.width / 6, cw = Math.ceil(fw);
+        const c = document.createElement('canvas'); c.width = cw; c.height = img.height;
+        const x = c.getContext('2d'), frames = [];
+        for (let frame = 0; frame < 6; frame++) {
+          x.clearRect(0, 0, cw, img.height);
+          x.drawImage(img, frame * fw, 0, fw, img.height, 0, 0, cw, img.height);
+          frames.push(x.getImageData(0, 0, cw, img.height).data);
+        }
+        out[view] = [];
+        for (const [first, second] of [[0, 3], [1, 4]]) {
+          const a = frames[first], b = frames[second];
+          let intersection = 0, union = 0, colorDelta = 0, lowerOverlap = 0;
+          for (let yy = 0; yy < img.height; yy++) for (let xx = 0; xx < cw; xx++) {
+            const i = (yy * cw + xx) * 4;
+            const bx = view === 'back' ? cw - 1 - xx : xx;
+            const j = (yy * cw + bx) * 4;
+            const alphaA = a[i + 3] > 12, alphaB = b[j + 3] > 12;
+            if (alphaA && alphaB) {
+              intersection++;
+              if (yy >= img.height * 0.45) {
+                colorDelta += Math.abs(a[i] - b[j]) + Math.abs(a[i + 1] - b[j + 1]) + Math.abs(a[i + 2] - b[j + 2]);
+                lowerOverlap++;
+              }
+            }
+            if (alphaA || alphaB) union++;
+          }
+          out[view].push({ overlap: intersection / union,
+            colorDelta: lowerOverlap ? colorDelta / lowerOverlap / 3 : 0 });
+        }
+      }
+      return out;`);
+    for (const [view, pairs] of Object.entries(views)) {
+      const required = view === 'back' ? 0.80 : 0.70;
+      pairs.forEach((r, index) => {
+        assert(r.overlap >= required,
+          `${view} opposite-phase pair ${index} redraws the silhouette (overlap ${r.overlap.toFixed(2)})`);
+        if (view === 'side') {
+          assert(r.colorDelta >= 15,
+            `side opposite-phase pair ${index} repeats the same shaded lead (${r.colorDelta.toFixed(1)})`);
+        }
+      });
+    }
+  });
+}
+
+async function checkAnatomicalScale(test, js) {
+  await test('every dog pose keeps the same anatomical head scale', async () => {
+    const poses = await js(`const { ANIM } = await import('/src/render/sheets.js');
+      const A = window.__ace.renderer.assets;
+      const regions = {
+        run: [0.55, 0, 1, 0.58], stand: [0.55, 0, 1, 0.60],
+        look: [0.55, 0, 1, 0.60], bark: [0.55, 0, 1, 0.60],
+        sit: [0.45, 0, 1, 0.60], scratch: [0.45, 0, 1, 0.62],
+        lie: [0.50, 0, 1, 0.72], sleep: [0.52, 0.15, 1, 1],
+        sniff: [0.60, 0.35, 1, 1],
+      };
+      const out = {};
+      for (const [pose, region] of Object.entries(regions)) {
+        const img = A['dog_' + pose + '_side'], frames = ANIM.dog.frames[pose];
+        const fw = img.width / frames, cw = Math.ceil(fw);
+        const c = document.createElement('canvas'); c.width = cw; c.height = img.height;
+        const x = c.getContext('2d'), heads = [];
+        for (let frame = 0; frame < frames; frame++) {
+          x.clearRect(0, 0, cw, img.height);
+          x.drawImage(img, frame * fw, 0, fw, img.height, 0, 0, cw, img.height);
+          const d = x.getImageData(0, 0, cw, img.height).data;
+          let top = img.height, bottom = -1;
+          for (let yy = Math.floor(img.height * region[1]); yy < img.height * region[3]; yy++) {
+            for (let xx = Math.floor(cw * region[0]); xx < cw * region[2]; xx++) {
+              const i = (yy * cw + xx) * 4;
+              const dark = (d[i] + d[i + 1] + d[i + 2]) / 3 < 85;
+              if (d[i + 3] > 100 && dark) { top = Math.min(top, yy); bottom = Math.max(bottom, yy); }
+            }
+          }
+          heads.push(bottom - top + 1);
+        }
+        heads.sort((a, b) => a - b);
+        const median = (heads[Math.floor((heads.length - 1) / 2)] + heads[Math.floor(heads.length / 2)]) / 2;
+        const cellHeight = ANIM.dog.heights[pose] || ANIM.dog.height;
+        out[pose] = { worldHead: median / img.height * cellHeight,
+          frameRange: (Math.max(...heads) / Math.min(...heads) - 1) * 100 };
+      }
+      return out;`);
+    const reference = poses.run.worldHead;
+    for (const [pose, r] of Object.entries(poses)) {
+      const difference = Math.abs(r.worldHead / reference - 1) * 100;
+      assert(difference <= 5, `${pose} head differs from run by ${difference.toFixed(1)}%`);
+      assert(r.frameRange <= 10, `${pose} head size changes ${r.frameRange.toFixed(1)}% across its frames`);
     }
   });
 }
@@ -194,5 +298,7 @@ export async function runLivingRenderChecks({ test, js }) {
   await checkDogPoses(test, js);
   await checkAnimationCadence(test, js);
   await checkGaitStability(test, js);
+  await checkBilateralGait(test, js);
+  await checkAnatomicalScale(test, js);
   await checkButterflyLifecycle(test, js);
 }
