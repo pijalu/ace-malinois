@@ -32,8 +32,9 @@ export class HUD {
     this.el.holdFill.style.width = `${Math.round(snap.holdProgress * 100)}%`;
     this.el.flockCount.classList.toggle('done', snap.inPen >= snap.required);
     const t = Math.ceil(snap.timeLeft);
-    this.el.timeLeft.textContent = String(t);
-    this.el.timeLeft.classList.toggle('low', snap.timeLeft < 15);
+    this.el.timeLeft.textContent = snap.timeless ? '∞' : String(t);
+    this.el.timeLeft.classList.toggle('low', !snap.timeless && snap.timeLeft < 15);
+    this.el.timeLeft.setAttribute('aria-label', snap.timeless ? 'No time limit' : `${t} seconds remaining`);
     // bark meter fills as the cooldown recharges
     const ready = clamp(snap.barkReady, 0, 1);
     this.el.barkFill.style.height = `${Math.round(ready * 100)}%`;
@@ -93,6 +94,8 @@ export class HUD {
         </ul>`,
       buttons: [
         ['Play', 'levels', true],
+        ['Free Roam', 'free-roam', false],
+        ['Zen', 'zen', false],
         ['Start level 1', 'play-0', false],
       ],
     });
@@ -117,29 +120,71 @@ export class HUD {
       title: 'Choose the drive',
       subtitle: 'Every level adds sheep, tighter gates and new hazards.',
       body: `<div class="level-grid">${cards}</div>`,
-      buttons: [['Back', 'title']],
+      buttons: [
+        ['Free Roam', 'free-roam', false],
+        ['Zen', 'zen', false],
+        ['Back', 'title'],
+      ],
     });
     void actions;
   }
 
-  showWin(snap, isLastLevel, best) {
-    const frac = snap.timeLeft / Math.max(1, snap.timeLimit);
-    const stars = STARS(frac);
-    this.showScreen('won', {
-      title: 'Flock penned!',
-      subtitle: `${snap.name} — ${snap.inPen}/${snap.required} sheep in ${(snap.timeLimit - snap.timeLeft).toFixed(1)}s`,
-      body: `<div class="stars">${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}</div>
-             <p class="best">${best ? `Best: ${best.time.toFixed(1)}s` : ''}</p>`,
-      buttons: isLastLevel
-        ? [
-            ['Replay', 'replay', false],
-            ['All levels', 'levels', true],
-          ]
-        : [
-            ['All levels', 'levels', false],
-            ['Next level', 'next', true],
-          ],
+  showFreeRoam(config) {
+    this.showScreen('free-roam', {
+      title: 'Free Roam',
+      subtitle: 'Choose your flock and pace. A zero-second clock means no time limit.',
+      body: `<div class="mode-form">
+        <label for="free-sheep"><span>Sheep</span><output id="free-sheep-value"></output></label>
+        <input id="free-sheep" type="range" min="4" max="60" step="1" value="${config.sheepCount}">
+        <label for="free-cohesion"><span>Flock cohesion</span><output id="free-cohesion-value"></output></label>
+        <input id="free-cohesion" type="range" min="0" max="100" step="1" value="${Math.round(config.cohesion * 100)}">
+        <label for="free-time"><span>Time limit</span><output id="free-time-value"></output></label>
+        <input id="free-time" type="range" min="0" max="600" step="30" value="${config.timeLimit}">
+        <p class="mode-note">High cohesion regroups faster. Zen uses a close flock and no clock.</p>
+      </div>`,
+      buttons: [
+        ['Back', 'title', false],
+        ['Start Free Roam', 'free-roam-start', true],
+      ],
     });
+    for (const input of this.el.overlay.querySelectorAll('input[type="range"]')) {
+      input.addEventListener('input', () => this.syncFreeRoamOutputs());
+    }
+    this.syncFreeRoamOutputs();
+  }
+
+  syncFreeRoamOutputs() {
+    const config = this.readFreeRoam();
+    document.getElementById('free-sheep-value').textContent = `${config.sheepCount}`;
+    document.getElementById('free-cohesion-value').textContent = `${Math.round(config.cohesion * 100)}%`;
+    document.getElementById('free-time-value').textContent = config.timeLimit === 0 ? 'No limit' : `${config.timeLimit}s`;
+  }
+
+  readFreeRoam() {
+    return {
+      sheepCount: Number(document.getElementById('free-sheep').value),
+      cohesion: Number(document.getElementById('free-cohesion').value) / 100,
+      timeLimit: Number(document.getElementById('free-time').value),
+    };
+  }
+
+  showWin(snap, isLastLevel, best) {
+    const frac = snap.timeless ? 1 : snap.timeLeft / Math.max(1, snap.timeLimit);
+    const stars = STARS(frac);
+    const subtitle = snap.timeless
+      ? `${snap.name} — ${snap.inPen}/${snap.required} sheep, at your own pace`
+      : `${snap.name} — ${snap.inPen}/${snap.required} sheep in ${(snap.timeLimit - snap.timeLeft).toFixed(1)}s`;
+    const body = snap.timeless
+      ? '<p class="best">The meadow stays open whenever you want another drive.</p>'
+      : `<div class="stars">${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}</div>
+         <p class="best">${best ? `Best: ${best.time.toFixed(1)}s` : ''}</p>`;
+    const campaignButtons = isLastLevel
+      ? [['Replay', 'replay', false], ['All levels', 'levels', true]]
+      : [['All levels', 'levels', false], ['Next level', 'next', true]];
+    const buttons = snap.mode === 'campaign'
+      ? campaignButtons
+      : [['Title', 'title', false], ['Play again', 'replay', true]];
+    this.showScreen('won', { title: 'Flock penned!', subtitle, body, buttons });
   }
 
   showLose(snap) {

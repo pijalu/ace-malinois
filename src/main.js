@@ -3,6 +3,7 @@
 
 import { Game } from './sim/game.js';
 import { LEVELS } from './sim/levels.js';
+import { MODE_DEFAULTS } from './sim/modes.js';
 import { computeAutoInput, computeDrivePoint } from './sim/herd.js';
 import { loadAssets } from './render/sprites.js';
 import { Renderer } from './render/renderer.js';
@@ -31,7 +32,9 @@ function readSeed() {
 }
 
 const state = {
-  screen: 'title', // title | levels | playing | paused | won | lost
+  screen: 'title', // title | levels | free-roam | playing | paused | won | lost
+  mode: 'campaign',
+  modeConfig: { ...MODE_DEFAULTS.freeRoam },
   levelIndex: 0,
   showMetrics: false,
   assist: false,
@@ -77,8 +80,22 @@ function saveProgress() {
 }
 
 function startLevel(index, autostart = true) {
+  state.mode = 'campaign';
   state.levelIndex = Math.max(0, index);
   game = new Game(state.levelIndex, { seed: SEED + state.levelIndex * 101 });
+  prepareGame(autostart);
+}
+
+function startMode(mode, config) {
+  const options = config || (mode === 'zen' ? MODE_DEFAULTS.zen : state.modeConfig);
+  state.mode = mode;
+  state.levelIndex = 0;
+  if (mode === 'free-roam') state.modeConfig = { ...options };
+  game = new Game(0, { ...options, seed: SEED, mode });
+  prepareGame(true);
+}
+
+function prepareGame(autostart) {
   state.timeLimit = game.level.time;
   state.idleTime = 0;
   state.ambientTimer = 0;
@@ -108,6 +125,9 @@ function setScreen(name) {
   } else if (name === 'levels') {
     hud.showLevels(LEVELS, progress);
     hud.setHint('');
+  } else if (name === 'free-roam') {
+    hud.showFreeRoam(state.modeConfig);
+    hud.setHint('');
   } else if (name === 'paused') {
     hud.showPause(game ? { ...game.snapshot(), timeLimit: state.timeLimit } : { name: '', inPen: 0, required: 0 });
   }
@@ -117,14 +137,22 @@ function setScreen(name) {
 const ACTIONS = {
   levels: () => setScreen('levels'),
   title: () => setScreen('title'),
+  'free-roam': () => setScreen('free-roam'),
+  'free-roam-start': () => startMode('free-roam', hud.readFreeRoam()),
+  zen: () => startMode('zen'),
   bark: () => input.requestBark(),
   metrics: () => {
     state.showMetrics = !state.showMetrics;
   },
   resume: () => resume(),
-  replay: () => startLevel(state.levelIndex),
+  replay: () => replayCurrent(),
   next: () => startLevel(state.levelIndex + 1),
 };
+
+function replayCurrent() {
+  if (state.mode === 'campaign') startLevel(state.levelIndex);
+  else startMode(state.mode);
+}
 
 function onAction(action) {
   audio.unlock();
@@ -161,6 +189,12 @@ function onWin() {
   audio.win();
   const snap = game.snapshot();
   snap.timeLimit = state.timeLimit;
+  if (state.mode !== 'campaign') {
+    state.screen = 'won';
+    hud.setHint('');
+    hud.showWin(snap, false, null);
+    return;
+  }
   const elapsed = state.timeLimit - snap.timeLeft;
   const frac = snap.timeLeft / state.timeLimit;
   const prev = progress.best[game.level.id];
@@ -187,7 +221,10 @@ function onLose() {
 // ------------------------------------------------------------------ UI wiring
 document.getElementById('overlay').addEventListener('click', (e) => {
   const btn = e.target.closest('[data-action]');
-  if (btn) onAction(btn.dataset.action);
+  if (!btn) return;
+  // The HUD also delegates clicks; do not dispatch overlay actions twice.
+  e.stopPropagation();
+  onAction(btn.dataset.action);
 });
 document.getElementById('hud').addEventListener('click', (e) => {
   const btn = e.target.closest('[data-action]');
@@ -213,7 +250,7 @@ canvas.addEventListener('pointerdown', () => audio.unlock());
 /** One-shot UI actions queued by the keyboard (r/p/m/h). */
 function applyKeyActions() {
   for (const a of input.takeActions()) {
-    if (a === 'restart' && game) startLevel(state.levelIndex);
+    if (a === 'restart' && game) replayCurrent();
     else if (a === 'pause') onAction('pause');
     else if (a === 'metrics') state.showMetrics = !state.showMetrics;
     else if (a === 'assist') state.assist = !state.assist;
@@ -227,7 +264,8 @@ function applyKeyActions() {
  */
 function advanceSimulation(dtRaw) {
   const playing = state.screen === 'playing';
-  const maxSteps = playing ? MAX_STEPS : state.screen === 'title' || state.screen === 'levels' ? 2 : 0;
+  const menu = state.screen === 'title' || state.screen === 'levels' || state.screen === 'free-roam';
+  const maxSteps = playing ? MAX_STEPS : menu ? 2 : 0;
   if (maxSteps === 0) return;
   accumulator += dtRaw;
   let steps = 0;
@@ -378,6 +416,7 @@ async function boot() {
     audio,
     levelIndex: () => state.levelIndex,
     startLevel,
+    startMode,
     setScreen,
     snapshot: () => (game ? game.snapshot() : null),
     bark: () => input.requestBark(),

@@ -23,6 +23,7 @@ import { startServer } from '../tools/serve.mjs';
 import { runLivingRenderChecks } from './living-render.check.mjs';
 import { runAudioRenderChecks } from './audio-render.check.mjs';
 import { runPenRenderChecks } from './pen-render.check.mjs';
+import { runModesRenderChecks } from './modes-render.check.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SHOTS = path.join(ROOT, 'screenshots');
@@ -151,7 +152,7 @@ async function main() {
     await test('level 1 starts with the flock and a running clock', async () => {
       const snap = await js('window.__ace.startLevel(0); return window.__ace.snapshot()');
       assert(snap.level === 1, `level ${snap.level}`);
-      assert(snap.sheep === 14, `sheep ${snap.sheep}`);
+      assert(snap.sheep === 8, `sheep ${snap.sheep}`);
       assert(snap.required > 0 && snap.required <= snap.sheep, `required ${snap.required}`);
     });
 
@@ -406,7 +407,7 @@ async function main() {
     await test('level switch loads the next world', async () => {
       const snap = await js('window.__ace.startLevel(2); return window.__ace.snapshot()');
       assert(snap.level === 3, `level ${snap.level}`);
-      assert(snap.sheep === 34, `sheep ${snap.sheep}`);
+      assert(snap.sheep === 20, `sheep ${snap.sheep}`);
       const mud = await js('return window.__ace.game.world.mud.length');
       assert(mud === 1, `creek world has ${mud} mud regions`);
     });
@@ -449,10 +450,12 @@ async function main() {
 
     await test('endless levels generate past the authored set, and quips reach the hint line', async () => {
       const r = await js(`const A = window.__ace;
-        A.startLevel(6);
+        const L = await import('/src/sim/levels.js');
+        A.startLevel(L.LEVELS.length);
         const g = A.game;
         return {
           level: A.levelIndex(),
+          authored: L.LEVELS.length,
           name: g.level.name,
           endless: Boolean(g.level.endless),
           sheep: g.sheep.length,
@@ -460,8 +463,8 @@ async function main() {
           time: g.level.time,
           seed: A.seed,
         };`);
-      assert(r.endless === true, `level 7 is not generated (${r.name})`);
-      assert(r.level === 6, `levelIndex ${r.level}`);
+      assert(r.endless === true, `first post-authored level is not generated (${r.name})`);
+      assert(r.level === r.authored, `levelIndex ${r.level}, authored ${r.authored}`);
       assert(r.name.startsWith('Endless'), `name ${r.name}`);
       assert(r.sheep >= 14, `generated flock has ${r.sheep} sheep`);
       assert(r.obstacles >= 4, `generated field has ${r.obstacles} obstacles`);
@@ -478,6 +481,8 @@ async function main() {
       assert(after === '', `quip was never cleared: "${after}"`);
       await shot('05-endless.png');
     });
+
+    await runModesRenderChecks({ test, js, ab, shot });
 
     await test('mobile portrait layout renders and controls stay on screen', async () => {
       await ab(['set', 'viewport', '390', '844']);

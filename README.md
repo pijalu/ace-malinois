@@ -4,8 +4,9 @@
 
 An HTML5 2.5D sheep-herding game. You are a Belgian Malinois: flank the flock,
 bark (with a recharging fear radius) and drive the sheep through the gate into
-the pen. Boids-family flocking simulation, five hand-authored levels plus an
-endless seeded terrain generator, an idle-life repertoire for every animal
+the pen. Boids-family flocking simulation, seven hand-authored levels plus an
+endless seeded terrain generator, configurable Free Roam and timeless Zen modes,
+an idle-life repertoire for every animal
 (sit, look around, sniff, lie down, sleep, scratch, graze), eight-way animated
 headings, ambient wildlife and a line of sheepdog jokes.
 
@@ -39,8 +40,24 @@ Add `?seed=1234` to the URL to replay the same endless meadows.
 - **Ambient life**: bird flocks cross overhead and flush on a bark, mice scurry
   and dive for cover, butterflies fly in, roam and leave the meadow naturally.
 - **Jokes**: a quip now and then under the HUD, on its own cooldown.
-- **Endless play**: level 6 onward is generated from the run seed, so the same
+- **Endless play**: level 8 onward is generated from the run seed, so the same
   seed always yields the same meadows.
+
+## Game modes
+
+- **Campaign**: seven authored drives grow from eight close, highly cohesive
+  sheep to 52 more independent sheep. Later fields add obstacles, mud and wind;
+  early clocks are deliberately generous. Winning unlocks the next drive.
+- **Free Roam**: choose 4–60 sheep, 0–100% flock cohesion and a 0–600 second
+  time limit. High cohesion regroups the flock faster. A zero-second limit is
+  genuinely untimed, not an immediate loss. Custom drives do not alter campaign
+  unlocks or best times.
+- **Zen**: ten highly cohesive sheep, an open meadow and no countdown or timeout.
+  Pen the flock at your own pace, replay, or simply keep herding.
+
+Sheep near an open gate get local entry guidance only after recent dog pressure.
+This makes the final approach forgiving without letting an untouched idle flock
+complete a drive.
 
 ## Stack
 
@@ -74,16 +91,17 @@ npm run check               # lint + both test suites
 
 ```sh
 npm run lint                 # ESLint: layer boundaries, size caps, correctness
-node tests/sim.test.mjs      # 27 headless simulation/behaviour checks
-node tests/render.test.mjs   # 28 real browser checks (needs the agent-browser CLI)
+node tests/sim.test.mjs      # 32 headless simulation/behaviour checks
+node tests/render.test.mjs   # 32 real browser checks (needs the agent-browser CLI)
 ```
 
 The browser suite drives the page in Chrome via `agent-browser`, asserts the
 asset manifest and frame counts, pointer/keyboard steering, recorded bark and mute,
 movement-driven audio loops, the 8-sector view table, bilateral gait geometry,
 per-frame and cross-pose anatomical scale, the pose repertoire,
-pen resting, mud splashes, endless generation, tile seams and the mobile layout, and
-writes screenshots to `screenshots/`.
+pen resting, mud splashes, endless generation, free-roam configuration, Zen's
+infinite clock, tile seams and the mobile layout, and writes screenshots to
+`screenshots/`.
 
 Working rules (architecture boundaries, size caps, art pipeline, PR workflow) are
 in [AGENTS.md](AGENTS.md).
@@ -97,4 +115,5 @@ to GitHub Pages.
 ## Design notes
 
 See [PLAN.md](PLAN.md) for the model, the level list, the renderer contract and
-the test plan.
+the test plan. [Creative options](docs/CREATIVE_OPTIONS.md) reviews scoped
+follow-ups, larger prototypes and deliberately deferred ideas.

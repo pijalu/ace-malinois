@@ -2,6 +2,8 @@
 // Values follow the notation of Loboda & Plestenjak (2025) / Jadhav et al. (2024);
 // see PLAN.md §1 and §4 for the mapping and the documented gameplay extensions.
 
+import { clamp } from '../core/vec2.js';
+
 export const DEFAULTS = {
   // --- sheep boids (paper) ---
   perception: 145, // radius used to gather candidate neighbours
@@ -33,11 +35,16 @@ export const DEFAULTS = {
   panicCohesionLoss: 0.45, // attraction weight lost at panic = 1
   calmSpeed: 0.3, // speed factor when no dog pressure (grazing amble)
   calmWander: 1.8, // extra noise when calm (milling / grazing)
+  cohesion: 0.85, // 0..1; derives social attraction and regrouping range
   wLong: 0.55, // long-range attraction beyond `longRange` (deviation)
   longRange: 105, // distance beyond which the long-range pull starts
   edgeMargin: 95, // wall-avoidance band in world units
   wWall: 2.2, // wall-avoidance weight
   fenceFunnel: 16, // extra radius where the gate-funnel tangent kicks in
+  penAttraction: 1.6, // local invitation through an open gate; no global self-penning
+  penAttractRadius: 150,
+  penEntryPanic: 0.04, // recent dog pressure required; calm flocks never self-pen
+  penEntryDepth: 36, // target just inside the gate, beyond the collision inset
   pressure: 0.55, // positional overlap resolution strength
 
   // --- kinematics ---
@@ -62,7 +69,15 @@ export const DEFAULTS = {
   sheepStartRadius: 110,
 };
 
-/** Merge level overrides over the defaults, keeping all keys present. */
+/** Merge level overrides and derive the configurable cohesion forces. */
 export function makeParams(overrides = {}) {
-  return { ...DEFAULTS, ...overrides };
+  const raw = overrides.cohesion === undefined ? DEFAULTS.cohesion : overrides.cohesion;
+  const cohesion = clamp(Number.isFinite(raw) ? raw : DEFAULTS.cohesion, 0, 1);
+  const params = { ...DEFAULTS, ...overrides, cohesion };
+  // Cohesion scales both nearby social attraction and long-range regrouping.
+  // Explicit force overrides remain available to focused physics regressions.
+  if (overrides.wAtt === undefined) params.wAtt = DEFAULTS.wAtt * (0.65 + 0.85 * cohesion);
+  if (overrides.wLong === undefined) params.wLong = DEFAULTS.wLong * (0.35 + 1.65 * cohesion);
+  if (overrides.longRange === undefined) params.longRange = DEFAULTS.longRange * (1.3 - 0.6 * cohesion);
+  return params;
 }

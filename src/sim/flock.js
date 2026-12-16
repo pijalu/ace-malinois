@@ -30,6 +30,12 @@ const gridQuery = [];
 const candIdx = [];
 const candD2 = [];
 const attIdx = [];
+const GATE_INWARD = {
+  left: { x: 1, y: 0 },
+  right: { x: -1, y: 0 },
+  top: { x: 0, y: 1 },
+  bottom: { x: 0, y: -1 },
+};
 
 export function stepFlock(state, dt) {
   const ctx = buildContext(state);
@@ -144,6 +150,10 @@ function stepSheepHeading(ctx, i, dt) {
   const impl = cohesionPull(ctx, s);
   sx += impl.x;
   sy += impl.y;
+
+  const entry = penEntryPull(ctx, s);
+  sx += entry.x;
+  sy += entry.y;
 
   const wall = wallAvoidance(ctx, s);
   sx += wall.x;
@@ -334,6 +344,28 @@ function cohesionPull(ctx, s) {
   if (d <= p.longRange) return { x: 0, y: 0 };
   const w = p.wLong * clamp((d - p.longRange) / p.longRange, 0, 1.6) * (1 - s.panic * 0.55);
   return { x: (dx / d) * w, y: (dy / d) * w };
+}
+
+/**
+ * A short-range gate invitation makes entry deliberate instead of requiring
+ * pixel-perfect dog pressure. It cannot drag a distant idle flock across the
+ * field: only recently pressured sheep already near the opening receive it.
+ */
+function penEntryPull(ctx, s) {
+  const { world, p } = ctx;
+  const gate = world.gatePoint;
+  const dx = gate.x - s.x;
+  const dy = gate.y - s.y;
+  const d = Math.hypot(dx, dy);
+  if (s.panic < p.penEntryPanic || d > p.penAttractRadius || inPen(world.pen, s.x, s.y, 0)) {
+    return { x: 0, y: 0 };
+  }
+  const inward = GATE_INWARD[world.pen.gate.side] || GATE_INWARD.left;
+  const tx = gate.x + inward.x * p.penEntryDepth - s.x;
+  const ty = gate.y + inward.y * p.penEntryDepth - s.y;
+  const length = Math.hypot(tx, ty) || 1;
+  const strength = p.penAttraction * (1 - 0.35 * (d / p.penAttractRadius));
+  return { x: (tx / length) * strength, y: (ty / length) * strength };
 }
 
 /** Stable, far-side-first rest slots keep the gateway clear for new arrivals. */

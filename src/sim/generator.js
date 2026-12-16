@@ -13,7 +13,9 @@
 
 import { clamp, makeRng } from '../core/vec2.js';
 
-const AUTHORED = 5;
+const AUTHORED = 7;
+const FIRST_ENDLESS_FLOCK = 56;
+const MAX_ENDLESS_FLOCK = 64;
 
 const PLACE_NAMES = [
   'Blue Meadow',
@@ -59,7 +61,10 @@ export function generateLevel(index, seed = 1337) {
     requiredPct: index >= 9 ? 0.92 : 0.9,
     time: timeBudget(flock.total, index),
     barkCooldown: clamp(2.4 + index * 0.05, 2.4, 3.2),
-    params: index >= 7 ? { fearRadius: 92 } : {},
+    params: {
+      cohesion: clamp(0.5 - (index - AUTHORED) * 0.05, 0.2, 0.5),
+      fearRadius: index >= 9 ? 92 : 95,
+    },
   };
 }
 
@@ -73,7 +78,11 @@ function worldSize(index) {
 
 /** Flock size and start clusters: one to three groups on the left third. */
 function flockPlan(rng, index, world) {
-  const total = clamp(14 + (index - AUTHORED + 1) * 4, 14, 40);
+  const total = clamp(
+    FIRST_ENDLESS_FLOCK + (index - AUTHORED) * 4,
+    FIRST_ENDLESS_FLOCK,
+    MAX_ENDLESS_FLOCK,
+  );
   // Two groups at most: three scattered groups plus the extra obstacles of the
   // endless levels is what made the autopilot stall (measured: 0/32 sheep).
   const groups = total >= 26 && rng() < 0.4 ? 2 : 1;
@@ -86,7 +95,7 @@ function flockPlan(rng, index, world) {
     left -= n;
     const x = 200 + rng() * (world.w * 0.1);
     const y = world.h * (0.25 + (0.5 * g) / Math.max(1, groups - 1 || 1)) + rng.range(-40, 40);
-    clusters.push({ x, y, r: 80 + n * 1.2, n });
+    clusters.push({ x, y, r: 65 + n * 0.9, n });
     cx += x;
     cy += y;
   }
