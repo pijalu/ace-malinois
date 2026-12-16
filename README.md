@@ -34,7 +34,7 @@ Add `?seed=1234` to the URL to replay the same endless meadows.
 - **The sheep** run, graze, look up from the grass and lie down; they get up when
   the dog comes close and scatter when it barks.
 - **Ambient life**: bird flocks cross overhead and flush on a bark, mice scurry
-  and dive for cover, butterflies drift over the meadow.
+  and dive for cover, butterflies fly in, roam and leave the meadow naturally.
 - **Jokes**: a quip now and then under the HUD, on its own cooldown.
 - **Endless play**: level 6 onward is generated from the run seed, so the same
   seed always yields the same meadows.
@@ -68,7 +68,7 @@ npm run check               # lint + both test suites
 ```sh
 npm run lint                 # ESLint: layer boundaries, size caps, correctness
 node tests/sim.test.mjs      # 23 headless simulation/behaviour checks
-node tests/render.test.mjs   # 19 real browser checks (needs the agent-browser CLI)
+node tests/render.test.mjs   # 22 real browser checks (needs the agent-browser CLI)
 ```
 
 The browser suite drives the page in Chrome via `agent-browser`, asserts the

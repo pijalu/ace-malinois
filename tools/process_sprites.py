@@ -232,7 +232,7 @@ def main() -> int:
         save_strip(f"dog_run_{view}_sheet.png", f"dog_run_{view}.png", 192, frames=6)
     for view in ("side", "fq", "front"):
         save_strip(f"dog_sit_{view}_sheet.png", f"dog_sit_{view}.png", 192, frames=4)
-    for pose in ("look", "lie", "sleep", "scratch", "sniff"):
+    for pose in ("stand", "look", "lie", "sleep", "scratch", "sniff"):
         save_strip(f"dog_{pose}_side_sheet.png", f"dog_{pose}_side.png", 192, frames=4)
     save_strip("dog_bark_side_sheet.png", "dog_bark_side.png", 192, frames=3)
 

@@ -15,6 +15,9 @@ const BIRD_SPEED = 210;
 const MOUSE_SPEED = 120;
 const MOUSE_FEAR = 78;
 const FLUSH_RADIUS = 520;
+const BUTTERFLY_ENTER = 4;
+const BUTTERFLY_EXIT = 4;
+const BUTTERFLY_EDGE = 90;
 
 /** A critter's frame from its own phase counter. */
 function frameOf(c, frames) {
@@ -63,19 +66,31 @@ export class Ambient {
 
   spawnButterflies(world, count) {
     for (let i = 0; i < count; i++) {
-      this.critters.push({
+      const c = {
         type: 'butterfly',
-        ax: 40 + this.rng() * (world.w - 80),
-        ay: 40 + this.rng() * (world.h - 80),
-        x: 0,
-        y: 0,
         elev: this.rng.range(18, 44),
         phase: this.rng(),
-        wob: this.rng.range(0.5, 1.4),
-        t: this.rng() * TAU,
-        radius: this.rng.range(40, 110),
-      });
+      };
+      this.resetButterfly(c, world, true);
+      this.critters.push(c);
+      this.updateButterfly(c, 0);
     }
+  }
+
+  resetButterfly(c, world, scattered = false) {
+    c.ax = 40 + this.rng() * (world.w - 80);
+    c.ay = 40 + this.rng() * (world.h - 80);
+    c.wob = this.rng.range(0.5, 1.4);
+    c.t = this.rng() * TAU;
+    c.radius = this.rng.range(40, 110);
+    c.roamTime = this.rng.range(12, 20);
+    const fromLeft = this.rng() < 0.5;
+    c.startX = fromLeft ? -BUTTERFLY_EDGE : world.w + BUTTERFLY_EDGE;
+    c.startY = 40 + this.rng() * (world.h - 80);
+    c.exitX = fromLeft ? world.w + BUTTERFLY_EDGE : -BUTTERFLY_EDGE;
+    c.exitY = 40 + this.rng() * (world.h - 80);
+    c.dir = fromLeft ? 1 : -1;
+    c.age = scattered ? this.rng() * (BUTTERFLY_ENTER + c.roamTime + BUTTERFLY_EXIT) : 0;
   }
 
   /** A flock of birds crosses the field from a random edge. */
@@ -125,7 +140,8 @@ export class Ambient {
       this.flockTimer = this.rng.range(FLOCK_MIN, FLOCK_MAX);
     }
     for (const c of this.critters) {
-      c.phase += dt * (c.type === 'bird' ? CRITTERS.bird_fly.fps : 1);
+      const cfg = CRITTERS[`${c.type}_${c.type === 'mouse' ? 'run' : 'fly'}`];
+      c.phase += dt * cfg.fps / cfg.frames;
       if (c.type === 'bird') this.updateBird(c, dt);
       else if (c.type === 'mouse') this.updateMouse(c, dt, game);
       else this.updateButterfly(c, dt);
@@ -180,9 +196,33 @@ export class Ambient {
   }
 
   updateButterfly(c, dt) {
+    const previousX = c.x;
+    c.age += dt;
     c.t += dt * c.wob;
-    c.x = c.ax + Math.cos(c.t) * c.radius;
-    c.y = c.ay + Math.sin(c.t * 1.3) * c.radius * 0.6;
+    const exitStart = BUTTERFLY_ENTER + c.roamTime;
+    if (c.age >= exitStart + BUTTERFLY_EXIT) this.resetButterfly(c, this.world);
+    const ox = c.ax + Math.cos(c.t) * c.radius;
+    const oy = c.ay + Math.sin(c.t * 1.3) * c.radius * 0.6;
+    if (c.age < BUTTERFLY_ENTER) {
+      const u = c.age / BUTTERFLY_ENTER;
+      const blend = u * u * (3 - 2 * u);
+      c.stage = 'enter';
+      c.x = c.startX + (ox - c.startX) * blend;
+      c.y = c.startY + (oy - c.startY) * blend;
+    } else if (c.age < exitStart) {
+      c.stage = 'roam';
+      c.x = ox;
+      c.y = oy;
+    } else {
+      const u = (c.age - exitStart) / BUTTERFLY_EXIT;
+      const blend = u * u * (3 - 2 * u);
+      c.stage = 'exit';
+      c.x = ox + (c.exitX - ox) * blend;
+      c.y = oy + (c.exitY - oy) * blend;
+    }
+    if (Number.isFinite(previousX) && Math.abs(c.x - previousX) > 0.001) {
+      c.dir = c.x < previousX ? -1 : 1;
+    }
   }
 
   /** Push the critters into a depth-sorted draw list as { z, kind, ref }. */
@@ -219,7 +259,7 @@ export class Ambient {
         height: CRITTERS.butterfly_fly.height * flap,
         x: c.x,
         z: c.y,
-        flip: Math.cos(c.t) < 0,
+        flip: c.dir < 0,
         frame: frameOf(c, CRITTERS.butterfly_fly.frames),
         frames: CRITTERS.butterfly_fly.frames,
         elevPx: c.elev * cam.zoom,

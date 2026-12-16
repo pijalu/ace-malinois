@@ -20,6 +20,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startServer } from '../tools/serve.mjs';
+import { runLivingRenderChecks } from './living-render.check.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SHOTS = path.join(ROOT, 'screenshots');
@@ -124,7 +125,7 @@ async function main() {
       const keys = await js('return Object.keys(window.__ace.renderer.assets)');
       assert(keys.length >= 20, `only ${keys.length} assets loaded`);
       for (const need of [
-        'dog_run_side', 'dog_run_front', 'dog_run_back', 'dog_sit_side', 'dog_look_side',
+        'dog_run_side', 'dog_run_front', 'dog_run_back', 'dog_stand_side', 'dog_sit_side', 'dog_look_side',
         'dog_lie_side', 'dog_sleep_side', 'dog_scratch_side', 'dog_sniff_side', 'dog_bark_side',
         'sheep_run_side', 'sheep_run_front', 'sheep_run_back', 'sheep_graze_side',
         'sheep_grey_run_side', 'sheep_grey_graze_side', 'sheep_brown_lie_side',
@@ -194,7 +195,7 @@ async function main() {
       // renders two animals / a cut frame at once and that reads as flicker, so
       // count the alpha column clusters in the sheet itself.
       const res = await js(`const A = window.__ace.renderer.assets;
-        const keys = ['dog_run_side', 'dog_run_front', 'dog_run_back', 'dog_sit_side',
+        const keys = ['dog_run_side', 'dog_run_front', 'dog_run_back', 'dog_stand_side', 'dog_sit_side',
           'dog_sleep_side', 'dog_bark_side', 'sheep_run_side', 'sheep_run_front',
           'sheep_graze_side', 'sheep_grey_lie_side', 'sheep_brown_look_side',
           'bird_fly', 'mouse_run', 'butterfly_fly'];
@@ -301,6 +302,8 @@ async function main() {
       assert(r.dogs >= 3, `flock has ${r.dogs} birds`);
       assert(r.flushed >= 1, 'the bark did not flush any bird');
     });
+
+    await runLivingRenderChecks({ test, js });
 
     await test('bark button fires a bark and starts the cooldown', async () => {
       const before = await js('return window.__ace.game.stats.barks');
