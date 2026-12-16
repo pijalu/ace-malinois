@@ -35,7 +35,7 @@ tools/        build/serve/sprite pipeline
 * Cross-layer imports go one way only: `core ← sim ← anim ← render ← main`.
   `tests/` may import anything.
 
-So they are chosen deliberately, commented. Rallying numbers belong in
+So they are chosen deliberately and commented. Tuning numbers belong in
 `src/sim/params.js` or a named `const` at the top of the module.
 
 ## 2b. Naming and shape

@@ -12,8 +12,8 @@ const SIZE_RULES = {
   'max-params': ['error', 6],
   'max-depth': ['error', 4],
   'max-nested-callbacks': ['error', 3],
-  'max-lines-per-function': ['error', { max: 70, skipBlankLines: true, skipComments: true }],
-  'max-lines': ['error', { max: 600, skipBlankLines: true, skipComments: true }],
+  'max-lines-per-function': ['error', { max: 60, skipBlankLines: true, skipComments: true }],
+  'max-lines': ['error', { max: 500, skipBlankLines: true, skipComments: true }],
 };
 
 const CORRECTNESS_RULES = {

@@ -4,10 +4,14 @@
 
 An HTML5 2.5D sheep-herding game. You are a Belgian Malinois: flank the flock,
 bark (with a recharging fear radius) and drive the sheep through the gate into
-the pen. Boids-family flocking simulation, multi-level progression, and every
-sprite generated procedurally through a small art pipeline.
+the pen. Boids-family flocking simulation, five hand-authored levels plus an
+endless seeded terrain generator, an idle-life repertoire for every animal
+(sit, look around, sniff, lie down, sleep, scratch, graze), eight-way animated
+headings, ambient wildlife and a line of sheepdog jokes.
 
 Play it: **https://pijalu.github.io/ace-malinois/**
+
+Add `?seed=1234` to the URL to replay the same endless meadows.
 
 ## Controls
 
@@ -17,35 +21,63 @@ Play it: **https://pijalu.github.io/ace-malinois/**
 | Touch drag (mobile) | Same, plus the on-screen **Bark** button |
 | Arrows / WASD | Move the dog |
 | Space | Bark |
+| P / Esc | Pause |
+| R | Restart the level |
+| H | Autopilot assist (shows the drive point) |
+| M | Flock metrics overlay |
+
+## What is on the field
+
+- **The Malinois** walks, runs, sits, looks around, sniffs, lies down, sleeps
+  (twitching a paw), scratches itself and barks — it decides on its own when
+  nothing is asked of it, and reacts to the player.
+- **The sheep** run, graze, look up from the grass and lie down; they get up when
+  the dog comes close and scatter when it barks.
+- **Ambient life**: bird flocks cross overhead and flush on a bark, mice scurry
+  and dive for cover, butterflies drift over the meadow.
+- **Jokes**: a quip now and then under the HUD, on its own cooldown.
+- **Endless play**: level 6 onward is generated from the run seed, so the same
+  seed always yields the same meadows.
 
 ## Stack
 
 - No build step, no bundler, no runtime dependencies — plain ES modules + Canvas 2D.
 - `src/sim/**` is a pure simulation layer (flock boids, fear radius, panic,
-  fences/gate, pen settling) that runs headless in Node.
+  fences/gate, pen settling) that runs headless in Node; `src/sim/generator.js`
+  derives endless levels from a seed.
+- `src/anim/**` holds the headless behaviour state: the 8-sector heading table
+  with hysteresis (`direction.js`) and the animal life state machines (`life.js`).
 - `src/render/**` is the 2.5D renderer: oblique projection, upright animated
-  billboards, perspective bands of seamless tiles, depth sorting.
+  billboards, perspective bands of seamless tiles, depth sorting, ambient
+  critters, pose sheets per heading sector.
 - Art pipeline: generated sheets in `assets/raw/` (untracked) →
   `tools/process_sprites.py` (chroma key, frame slicing, coat grading) →
-  6-frame strips in `assets/sprites/`.
+  6-frame locomotion / 4-frame idle strips in `assets/sprites/`, driven by the
+  manifest in `src/render/sheets.js`.
 
 ## Local development
 
 ```sh
 node tools/serve.mjs 8080   # then open http://localhost:8080/
+npm ci                      # eslint + globals (dev only)
+npm run check               # lint + both test suites
 ```
 
 ## Tests
 
 ```sh
-node tests/sim.test.mjs      # headless simulation checks
-node tests/render.test.mjs   # real browser checks (needs the agent-browser CLI)
+npm run lint                 # ESLint: layer boundaries, size caps, correctness
+node tests/sim.test.mjs      # 23 headless simulation/behaviour checks
+node tests/render.test.mjs   # 19 real browser checks (needs the agent-browser CLI)
 ```
 
 The browser suite drives the page in Chrome via `agent-browser`, asserts the
-asset manifest, pointer/keyboard steering, bark, animation contract, view
-selection, tile seams and the mobile layout, and writes screenshots to
-`screenshots/`.
+asset manifest and frame counts, pointer/keyboard steering, bark, the 8-sector
+view table, pose repertoire, ambient life, endless generation, tile seams and
+the mobile layout, and writes screenshots to `screenshots/`.
+
+Working rules (architecture boundaries, size caps, art pipeline, PR workflow) are
+in [AGENTS.md](AGENTS.md).
 
 ## CI/CD
 

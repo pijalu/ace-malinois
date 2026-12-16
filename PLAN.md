@@ -314,61 +314,80 @@ Smoothness rules:
 
 ### 10.2 Pose repertoire (pure, seeded, headless-testable)
 
-`src/anim/life.js` — no DOM, no canvas, `update(dt, speed, events)` → pose name.
+`src/anim/life.js` — no DOM, no canvas, `update(dt, speed, panic)` → pose name.
 Deterministic per entity seed, so tests can assert the repertoire is reached.
 
-Dog sheets: `run` (side/fq/front/bq/back, 6 frames), `sit` (side/fq/front, 4),
-`look` (side/fq, 4), `lie` (side/fq, 4), `sleep` (side/fq, 4, breathing +
-twitching paws), `scratch` (side, 4), `sniff` (side/fq, 4), `bark` (side/fq, 3).
+As built (sheet inventory, see `src/render/sheets.js` for the enforced table):
+
+* Dog: `run` (side/fq/front/bq/back, 6 frames), `sit` (side/fq/front, 4),
+  `look`, `lie`, `sleep`, `scratch`, `sniff` (side, 4 each), `bark` (side, 3).
+  `stand` reuses the run sheet's standing frame; missing views fall back to the
+  nearest drawn one (`resolveView`), so an idle dog seen from behind still shows
+  its profile sheet mirrored, never a blank.
+* Sheep: `run` (side/fq/front/bq/back, 6), `graze` (side/fq, 4), `look` (side, 4),
+  `lie` (side, 4) — each in three coats.
 
 Dog transitions:
 
 ```
-moving ──speed>MOVE_ON──▶ run ──speed<MOVE_OFF for SETTLE──▶ stand
-stand  ──1.5-3.0s──▶ sit | sniff | look
-sit    ──4-9s────▶ look (2-4s) | lie (6-14s) | scratch (2-3s, rare)
-lie    ──4-8s────▶ sleep
-sleep  ──until disturbed──▶ stand
-bark event ──0.45s──▶ bark (overrides, returns to previous pose)
+moving ──speed>16──▶ run ──speed<9 for 0.22 s──▶ stand
+stand  ──1.5-3.0 s──▶ sit | sniff | look
+sit    ──4-9 s────▶ look (2-4 s) | lie (6-12 s) | scratch (2-3 s) | stand
+look   ──2-4 s────▶ sit | stand | lie
+lie    ──6-12 s───▶ sleep (6-14 s) | stand
+sleep  ──dwell────▶ stand
+bark event ──0.32 s──▶ bark (overrides, then returns to the previous pose)
 ```
 
-Sheep sheets: `run` (5 views, 6 frames), `graze` (side/fq/front, 4), `look`
-(side/fq, 4), `lie` (side/fq, 4).
-
-Sheep transitions: `run` while speed > threshold or panic > 0; otherwise a
-per-sheep dwell timer drives `graze` (head down, chewing) → `look` (head up,
-chewing, ears flick) → `lie` (rest) → back to `graze`. Lying sheep stand up when
-the dog comes near or a neighbour bolts. Sheep keep their dwell timers staggered
-by their id, so a quiet flock is never in lockstep.
+Sheep transitions: `run` while speed > 31 u/s or panic > 0.12 — note that a calm
+flock still ambles at ≈23 u/s in the boids model, so the threshold sits above the
+amble; otherwise a per-sheep dwell drives `graze` (5-12 s, head down chewing) →
+`look` (2-4 s, head up) → `lie` (8-16 s, resting) → back to `graze`. A lying
+sheep gets up when the dog comes within 1.7 × fear radius (`disturbed()`), and a
+sheep that drifts faster than an amble cannot stay lying.
 
 ### 10.3 Ambient life and jokes
 
-* **Birds**: a small flock flies across the world overhead on a schedule; a bark
-  flushes them (they burst upward and away) and they re-settle later.
-* **Ground birds**: peck near the flock, take off when the dog closes in.
-* **Mice**: scurry along fence/rock lines, dive into a hole when the dog is
-  close, pop back out after a while.
-* **Butterflies**: flutter over the meadow decor, purely visual.
-* **Quips**: a short line under the HUD on events — first bark, flock in the pen,
-  a stray, dog idling too long, level cleared — each with its own cooldown so it
-  stays a joke instead of noise.
+As built (`src/render/ambient.js`, `src/ui/quips.js`):
+
+* **Birds**: a flock of 6-15 crosses the field from a random edge every 6-15 s,
+  drawn elevated and depth-sorted. A bark inside the shockwave gives them an
+  upward burst (`elevSpeed`) and a speed boost; they leave the map and the next
+  flock follows on the timer.
+* **Mice**: four residents scurry in short darts near a home point, dive for the
+  hole when the dog comes within 78 units, and pop back out 2-5 s later.
+* **Butterflies**: twelve flutter on Lissajous paths over the meadow, wing beat
+  driven by the flap sheet; purely visual.
+* **Quips**: `src/ui/quips.js` holds four pools (`idle`, `bark`, `ambient`,
+  `progress`) with per-kind cooldowns (14-26 s). The hint line is a single
+  channel: a quip owns it for its TTL (`state.quipUntil`), then the level hint or
+  the next quip takes it back, so jokes can never spam or fight the tutorial text.
+* **Dropped**: ground-pecking birds. The art pass produced flying birds only, and
+  a pecking bird rendered with a flight sheet reads as a glitch.
 
 ### 10.4 Seeded terrain generator + endless play
 
-`src/sim/generator.js`: `generateLevel(seed, index)` returns a level object with
+`src/sim/generator.js`: `generateLevel(index, seed)` returns a level object with
 exactly the shape of the hand-authored `LEVELS` entries, so `createWorld`,
-`Game`, the renderer and the tests need no new code path.
+`Game`, the renderer and the tests need no new code path. `levelAt(index, seed)`
+in `levels.js` serves authored levels 1-5 and generates everything past them.
 
-* Deterministic PRNG seeded from `seed ^ index * 0x9e3779b1`.
-* Picks world size, flock clusters + counts, pen rect + gate side, obstacle
-  fields (tree clumps, rock ridges, scattered debris), optional mud ponds and
-  wind, `requiredPct` and the time budget — all scaled with `index`.
-* **Fairness by construction**: the flock→gate corridor is reserved (rejection
-  sampling), the pen has a clear apron, and a flood fill confirms the gate is
-  reachable on the obstacle grid; a bad draw re-rolls with the next sub-seed, so
-  the function is still deterministic per (seed, index).
-* Levels 1-5 stay hand-authored. Index ≥ 6 comes from the generator; the HUD
-  shows `Endless` and the seed. `?seed=1234` replays a generated run.
+* Deterministic PRNG seeded from `(seed >>> 0) + index * 7919`.
+* Scales world size, flock size (14 → 40), 1-2 start clusters, pen size/gate,
+  obstacle count (4-6), an optional mud pond (every 3rd level), `requiredPct`
+  (0.9, 0.92 from index 9) and the clock with the index.
+* **Fairness by construction**: obstacles are rejection-sampled to stay out of
+  the flock→gate corridor (clearance 260 + r), out of the pen and its apron, away
+  from the field edge and from each other.
+* **No wind in generated fields.** Measured: the wind term is added straight to
+  the heading vector, and with it small flocks were blown off the drive — the
+  autopilot stall was reproduced and then eliminated by removing wind.
+* The clock is calibrated against the autopilot, not guessed: 112 autopilot runs
+  (indexes 5-20 × 7 seeds) all win with `time = 50 + 4.5 × sheep + 2 × (index-5)`,
+  worst slack 1.12×.
+* `?seed=1234` replays the same endless meadows; the HUD shows the generated name
+  (`Endless · <place>`). Endless levels never end the run: winning always offers
+  `Next`.
 
 ### 10.5 Art pipeline (v2)
 
@@ -384,25 +403,30 @@ exactly the shape of the hand-authored `LEVELS` entries, so `createWorld`,
 
 ### 10.6 Validation (v2 additions)
 
-Headless (`tests/sim.test.mjs`):
+Headless (`tests/sim.test.mjs`, 23 checks):
 
-* direction table: every 45° heading → (sheet, flip); mirror symmetry.
+* direction table: every 45° heading → (sheet, flip); mirror symmetry; the
+  hysteresis band holds 60 wobbling samples at the sector edge and a real turn
+  still switches.
 * life FSM: an undisturbed dog reaches `sit`, `look`, `lie`, `sleep`, `scratch`,
-  `sniff`; moving cancels back to `run`; the bark event yields `bark`; sheep
-  reach `graze`, `look`, `lie`; same seed → same sequence.
-* generator: same seed → identical level; different seeds differ; 20 generated
-  levels all have a reachable gate, no obstacle inside the pen or the reserved
-  corridor, flock start free, sane required/time; an autopilot clears one.
+  `sniff`; moving cancels back to `run`; the bark event yields `bark` and returns
+  to the previous pose; sheep reach `graze`, `look`, `lie` at amble speed; panic
+  and sprinting drop them to `run`; `disturbed()` gets a lying sheep up.
+* generator: same seed → identical level; different seeds differ; indexes 5-16 all
+  have a left-facing gate, flock on the left, obstacles inside the field, clear
+  of the pen and of the 260-unit corridor; the autopilot wins three of them.
 
-Browser (`tests/render.test.mjs`):
+Browser (`tests/render.test.mjs`, 19 checks):
 
-* every pose/ambient sheet is in the manifest and loaded.
+* every pose/ambient sheet is in the manifest, loads, and slices into its
+  declared frame count (alpha-column clusters counted in the page).
 * 8-sector view selection: each sector picks the expected sheet + flip, and a
-  heading wobbling across a boundary switches at most once.
+  heading wobbling across a boundary never switches.
 * the dog changes pose on its own while the player is idle; sheep graze.
-* ambient critters exist, move, and are flushed by a bark.
-* a generated (index ≥ 6) level boots and renders; `?seed=` reproduces it.
-* screenshots: desktop gameplay, pen, dog sleeping, sheep grazing, birds, mobile.
+* ambient critters exist and a bark flushes the birds.
+* a generated level (index 6) boots and renders; the quip channel reaches the hint
+  line and clears itself afterwards.
+* screenshots: desktop gameplay, pen, mobile, `05-endless.png`.
 
 ### 10.7 Execution order (todos)
 

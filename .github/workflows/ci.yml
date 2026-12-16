@@ -24,6 +24,12 @@ jobs:
         with:
           node-version: '24'
 
+      - name: Install dev dependencies
+        run: npm ci
+
+      - name: Static analysis (ESLint)
+        run: npm run lint
+
       - name: Headless simulation tests
         run: node tests/sim.test.mjs
 
