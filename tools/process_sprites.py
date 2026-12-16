@@ -35,6 +35,26 @@ def load_rgba(name: str) -> np.ndarray:
     return np.array(im)
 
 
+def key_light_matte(a: np.ndarray) -> np.ndarray:
+    """Remove the semi-transparent white/grey matte some image edits return.
+
+    Only sheets whose border is light and neutral take this path. The generated
+    matte is semi-transparent; opaque neutral pixels are retained so white eyes,
+    teeth and cream sheep cannot be punched out with the background.
+    """
+    border = np.concatenate((a[0], a[-1], a[:, 0], a[:, -1])).astype(np.int16)
+    light_border = np.median(border[:, :3].min(axis=1)) > 170
+    neutral_border = np.median(np.ptp(border[:, :3], axis=1)) < 18
+    if not (light_border and neutral_border):
+        return a
+    rgb = a[..., :3].astype(np.int16)
+    matte = ((np.ptp(rgb, axis=2) < 18) & (rgb.min(axis=2) > 170)
+             & (a[..., 3] < 240))
+    out = a.copy()
+    out[matte] = 0
+    return out
+
+
 def key_magenta(a: np.ndarray, tol: float = 110.0) -> np.ndarray:
     """Remove a magenta (#FF00FF-ish) screen background, keeping the subject solid.
 
@@ -56,7 +76,7 @@ def key_magenta(a: np.ndarray, tol: float = 110.0) -> np.ndarray:
     rgb2[..., 1] = np.clip(g + spill * 0.25, 0, 255)
     a[..., :3] = rgb2.astype(np.uint8)
     a[a[..., 3] == 0] = 0
-    return a
+    return key_light_matte(a)
 
 
 def alpha_bbox(a: np.ndarray, thresh: int = 12):

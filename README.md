@@ -56,7 +56,9 @@ Add `?seed=1234` to the URL to replay the same endless meadows.
 - Art pipeline: generated sheets in `assets/raw/` (untracked) →
   `tools/process_sprites.py` (chroma key, frame slicing, coat grading) →
   6-frame locomotion / 4-frame idle strips in `assets/sprites/`, driven by the
-  manifest in `src/render/sheets.js`.
+  manifest in `src/render/sheets.js`. Dog gait keys exchange near/far leads in
+  the opposite half-cycle, and pose heights are calibrated to a shared anatomical
+  head size rather than normalizing every posture to the same visible height.
 - Audio pipeline: supplied recordings (kept local) → `tools/process_sounds.py`
   (two-pass loudness normalization with ffmpeg) → small MP3s in `assets/sounds/`.
 
@@ -73,12 +75,13 @@ npm run check               # lint + both test suites
 ```sh
 npm run lint                 # ESLint: layer boundaries, size caps, correctness
 node tests/sim.test.mjs      # 27 headless simulation/behaviour checks
-node tests/render.test.mjs   # 26 real browser checks (needs the agent-browser CLI)
+node tests/render.test.mjs   # 28 real browser checks (needs the agent-browser CLI)
 ```
 
 The browser suite drives the page in Chrome via `agent-browser`, asserts the
 asset manifest and frame counts, pointer/keyboard steering, recorded bark and mute,
-movement-driven audio loops, the 8-sector view table, gait geometry, pose repertoire,
+movement-driven audio loops, the 8-sector view table, bilateral gait geometry,
+per-frame and cross-pose anatomical scale, the pose repertoire,
 pen resting, mud splashes, endless generation, tile seams and the mobile layout, and
 writes screenshots to `screenshots/`.
 
