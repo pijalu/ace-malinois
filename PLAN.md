@@ -278,7 +278,7 @@ Solvability (seeded auto-dog, `tests/sim.test.mjs`): all seven levels win on see
    * mobile 390×844 portrait: no overflow, canvas fills screen, bark button reachable;
      landscape 844×390
    * Free Roam sliders configure count, cohesion and time; Zen shows ∞ and cannot time out
-   * writes `screenshots/00-title.png`, `01-desktop.png`, `02-pen.png`, `03-mobile.png`,
+   * writes `screenshots/review/00-title.png`, `01-desktop.png`, `02-pen.png`, `03-mobile.png`,
      `04-mobile-land.png`, `08-free-roam.png`, `09-zen.png`, `10-mobile-free-roam.png`
 3. Manual visual review of screenshots (`read` with image) before sign-off.
 
