@@ -192,6 +192,26 @@ async function main() {
       assert(b > a + 0.5, `animation cycle stalled (${a.toFixed(2)} -> ${b.toFixed(2)})`);
     });
 
+    await test('arrow steering cancels pointer return on key release', async () => {
+      const before = await js(`const A = window.__ace;
+        const d = A.game.dog;
+        return { x: d.x, y: d.y, target: A.input.target };`);
+      assert(before.target, 'keyboard regression needs an existing pointer target');
+      await js(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' })); return 1;`);
+      await sleep(500);
+      const released = await js(`window.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowLeft' }));
+        const A = window.__ace;
+        const d = A.game.dog;
+        return { x: d.x, y: d.y, target: A.input.target };`);
+      const travel = Math.hypot(released.x - before.x, released.y - before.y);
+      assert(travel > 20, `arrow key did not steer the dog (${travel.toFixed(1)} units)`);
+      await sleep(700);
+      const after = await js(`const d = window.__ace.game.dog; return { x: d.x, y: d.y };`);
+      assert(released.target === null, 'arrow steering left the previous pointer target active');
+      const drift = Math.hypot(after.x - released.x, after.y - released.y);
+      assert(drift < 20, `dog moved back toward its old target after key release (${drift.toFixed(1)} units)`);
+    });
+
     await runAudioRenderChecks({ test, js, ab });
 
     await test('every animation strip holds its declared frames (no merged frames)', async () => {

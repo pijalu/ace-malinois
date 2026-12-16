@@ -114,7 +114,11 @@ export class Input {
       else if (k === 'p' || k === 'escape') this.actions.push('pause');
       else if (k === 'm') this.actions.push('metrics');
       else if (k === 'h') this.actions.push('assist');
-      else this.keys.add(k);
+      else {
+        this.keys.add(k);
+        // Direct steering replaces pointer navigation; resuming it on keyup pulls the dog back.
+        if (this.direction()) this.clearTarget();
+      }
     } else {
       this.keys.delete(k);
     }
