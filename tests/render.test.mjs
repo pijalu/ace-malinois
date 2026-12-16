@@ -9,7 +9,7 @@
 //   node tests/render.test.mjs
 //
 // Exits 0 when every check passes, 1 otherwise. Screenshots land in
-// screenshots/ (00-title, 01-desktop, 02-pen, 03-mobile, 04-mobile-land).
+// screenshots/review/ (00-title, 01-desktop, 02-pen, 03-mobile, 04-mobile-land).
 //
 // NOTE: the CLI is driven with async execFile on purpose. The static server
 // runs inside this process, so a blocking spawn would stall the event loop and
@@ -26,7 +26,7 @@ import { runPenRenderChecks } from './pen-render.check.mjs';
 import { runModesRenderChecks } from './modes-render.check.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SHOTS = path.join(ROOT, 'screenshots');
+const SHOTS = path.join(ROOT, 'screenshots', 'review');
 const SESSION = `ace-render-${process.pid}`;
 
 let passed = 0;
@@ -88,7 +88,7 @@ async function ev(expr) {
 /** Evaluate an async function body in an IIFE; `return` a value to get it back. */
 const js = (body) => ev(`(async()=>{${body}})()`);
 
-/** Full-page screenshot into screenshots/ and return its bytes. */
+/** Full-page screenshot into the ignored review directory and return its bytes. */
 async function shot(name) {
   const file = path.join(SHOTS, name);
   await ab(['screenshot', file]);

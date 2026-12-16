@@ -100,8 +100,8 @@ asset manifest and frame counts, pointer/keyboard steering, recorded bark and mu
 movement-driven audio loops, the 8-sector view table, bilateral gait geometry,
 per-frame and cross-pose anatomical scale, the pose repertoire,
 pen resting, mud splashes, endless generation, free-roam configuration, Zen's
-infinite clock, tile seams and the mobile layout, and writes screenshots to
-`screenshots/`.
+infinite clock, tile seams and the mobile layout, and writes ignored screenshots to
+`screenshots/review/`.
 
 Working rules (architecture boundaries, size caps, art pipeline, PR workflow) are
 in [AGENTS.md](AGENTS.md).
