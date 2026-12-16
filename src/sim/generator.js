@@ -38,8 +38,9 @@ export function generateLevel(index, seed = 1337) {
   const pen = penPlan(rng, world);
   const gate = gatePointFor(pen);
   const corridor = { from: flock.centre, to: gate };
-  const obstacles = placeObstacles(rng, world, pen, corridor, obstacleCount(index));
+  // mud first: ponds are big and soft, so obstacles are placed around them
   const mud = placeMud(rng, world, pen, corridor, index);
+  const obstacles = placeObstacles(rng, world, pen, corridor, mud, obstacleCount(index));
 
   return {
     id: index + 1,
@@ -114,8 +115,8 @@ function obstacleCount(index) {
   return clamp(4 + Math.floor((index - AUTHORED) / 2) * 2, 4, 6);
 }
 
-/** Place obstacles away from the drive corridor and from each other. */
-function placeObstacles(rng, world, pen, corridor, count) {
+/** Place obstacles away from the drive corridor, the ponds and each other. */
+function placeObstacles(rng, world, pen, corridor, mud, count) {
   const out = [];
   const margin = 80;
   let guard = 0;
@@ -129,11 +130,22 @@ function placeObstacles(rng, world, pen, corridor, count) {
     // keep the drive corridor and the pen approach wide open: an obstacle that
     // pinches the funnel can hold the flock out of the pen for good
     if (nearSegment(x, y, corridor.from, corridor.to, 260 + r)) continue;
+    if (inMud(x, y, mud, r)) continue;
     if (nearEdge(x, y, world, r + 40)) continue;
     if (out.some((o) => Math.hypot(o.x - x, o.y - y) < o.r + r + 90)) continue;
     out.push({ x: Math.round(x), y: Math.round(y), r: Math.round(r), type });
   }
   return out;
+}
+
+/** True when a circle of radius `r` at (x, y) would stand in a mud pond. */
+function inMud(x, y, mud, r) {
+  for (const m of mud) {
+    const dx = (x - m.cx) / (m.rx + r);
+    const dy = (y - m.cy) / (m.ry + r);
+    if (dx * dx + dy * dy < 1) return true;
+  }
+  return false;
 }
 
 /** Mud: a slowing pond beside the corridor when the index calls for it. */
