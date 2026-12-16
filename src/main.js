@@ -9,10 +9,23 @@ import { Renderer } from './render/renderer.js';
 import { Input } from './ui/input.js';
 import { HUD } from './ui/hud.js';
 import { Audio } from './ui/audio.js';
+import { Quipper } from './ui/quips.js';
 
 const FIXED_DT = 1 / 60;
 const MAX_STEPS = 5;
 const STORAGE_KEY = 'ace.malinois.progress.v1';
+
+/**
+ * Run seed. `?seed=123` replays the same endless meadows (PLAN.md §10.4); the
+ * authored levels ignore it, so the campaign stays canonical.
+ */
+const SEED = readSeed();
+
+function readSeed() {
+  const raw = new URLSearchParams(location.search).get('seed');
+  const n = raw === null ? NaN : Number(raw);
+  return Number.isFinite(n) ? Math.floor(n) : 1337;
+}
 
 const state = {
   screen: 'title', // title | levels | playing | paused | won | lost
@@ -21,6 +34,9 @@ const state = {
   assist: false,
   hinted: false,
   timeLimit: 0,
+  idleTime: 0,
+  ambientTimer: 0,
+  quipUntil: 0,
 };
 
 const canvas = document.getElementById('game');
@@ -28,6 +44,7 @@ const renderer = new Renderer(canvas);
 const input = new Input(canvas, renderer.cam);
 const hud = new HUD();
 const audio = new Audio();
+const quipper = new Quipper();
 
 let game = null;
 const progress = loadProgress();
@@ -56,9 +73,12 @@ function saveProgress() {
 }
 
 function startLevel(index, autostart = true) {
-  state.levelIndex = Math.max(0, Math.min(LEVELS.length - 1, index));
-  game = new Game(state.levelIndex, { seed: 1337 + state.levelIndex * 101 });
+  state.levelIndex = Math.max(0, index);
+  game = new Game(state.levelIndex, { seed: SEED + state.levelIndex * 101 });
   state.timeLimit = game.level.time;
+  state.idleTime = 0;
+  state.ambientTimer = 0;
+  state.quipUntil = 0;
   input.clearTarget();
   input.target = null;
   if (autostart) {
@@ -99,7 +119,7 @@ const ACTIONS = {
   },
   resume: () => resume(),
   replay: () => startLevel(state.levelIndex),
-  next: () => startLevel(Math.min(LEVELS.length - 1, state.levelIndex + 1)),
+  next: () => startLevel(state.levelIndex + 1),
 };
 
 function onAction(action) {
@@ -139,11 +159,12 @@ function onWin() {
   if (!prev || elapsed < prev.time) {
     progress.best[game.level.id] = { time: elapsed, frac };
   }
-  progress.unlocked = Math.max(progress.unlocked, Math.min(LEVELS.length - 1, state.levelIndex + 1));
+  progress.unlocked = Math.max(progress.unlocked, state.levelIndex + 1);
   saveProgress();
   state.screen = 'won';
   hud.setHint('');
-  hud.showWin(snap, state.levelIndex >= LEVELS.length - 1, progress.best[game.level.id]);
+  // endless play: there is always a next meadow, so the win screen never "ends"
+  hud.showWin(snap, false, progress.best[game.level.id]);
 }
 
 function onLose() {
@@ -223,6 +244,7 @@ function handleEvents() {
     if (ev.type === 'bark') {
       audio.bark();
       renderer.onBark(game.dog, ev.x, ev.y, game.params.fearRadius * game.params.barkRadiusMul);
+      maybeQuip('bark', performance.now(), 3200);
     } else if (ev.type === 'won') onWin();
     else if (ev.type === 'lost') onLose();
   }
@@ -230,15 +252,50 @@ function handleEvents() {
 }
 
 /** Push the snapshot into the HUD while playing. */
-function updateHud() {
+function updateHud(dtRaw) {
   if (state.screen !== 'playing') return;
   const snap = game.snapshot();
   snap.timeLimit = state.timeLimit;
   hud.update(snap, game.params);
+  const now = performance.now();
+  tickQuips(dtRaw, now, snap);
+}
+
+/**
+ * The hint line's idle channel: a quip when the player dawdles, when the flock
+ * dawdles, or just to show off the wildlife. `quipUntil` owns the line while a
+ * quip is visible, so the level hint and the quips never fight over it.
+ */
+function tickQuips(dtRaw, now, snap) {
+  if (state.quipUntil > now) return;
+  if (state.quipUntil) {
+    state.quipUntil = 0;
+    hud.setHint('');
+  }
   if (!state.hinted && game.time > 6) {
     state.hinted = true;
     hud.setHint('');
   }
+  state.idleTime = game.dog.speed < 20 ? state.idleTime + dtRaw : 0;
+  state.ambientTimer += dtRaw;
+  if (state.idleTime > 9) {
+    state.idleTime = 0;
+    if (maybeQuip('idle', now)) return;
+  }
+  if (state.ambientTimer > 22) {
+    state.ambientTimer = 0;
+    if (maybeQuip('ambient', now)) return;
+  }
+  if (snap.inPen > 0 && snap.inPen < snap.required) maybeQuip('progress', now);
+}
+
+/** Show a quip on the hint line if its kind is off cooldown. */
+function maybeQuip(kind, now, ttl = 4200) {
+  const line = quipper.next(kind, now);
+  if (!line) return false;
+  hud.setHint(line);
+  state.quipUntil = now + ttl;
+  return true;
 }
 
 function frame(now) {
@@ -249,7 +306,7 @@ function frame(now) {
   if (game) {
     advanceSimulation(dtRaw);
     handleEvents();
-    updateHud();
+    updateHud(dtRaw);
   }
 
   const hint = state.assist && game ? computeDrivePoint(game.world, game.sheep, game.params) : null;
@@ -306,6 +363,8 @@ async function boot() {
     setScreen,
     snapshot: () => (game ? game.snapshot() : null),
     bark: () => input.requestBark(),
+    forceQuip: (kind) => maybeQuip(kind, performance.now()),
+    seed: SEED,
     tapAt: (sx, sy) => {
       input.setTargetFromScreen(sx, sy);
     },

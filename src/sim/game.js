@@ -5,7 +5,7 @@
 import { clamp, makeRng } from '../core/vec2.js';
 import { createDog, stepDog } from './dog.js';
 import { stepFlock } from './flock.js';
-import { LEVELS } from './levels.js';
+import { LEVELS, levelAt } from './levels.js';
 import { computeMetrics } from './metrics.js';
 import { makeParams } from './params.js';
 import { spawnCluster } from './sheep.js';
@@ -28,9 +28,9 @@ export class Game {
   }
 
   loadLevel(index) {
-    const level = LEVELS[clamp(index, 0, LEVELS.length - 1)];
+    const level = levelAt(index, this.seed);
     this.level = level;
-    this.levelIndex = level.id - 1;
+    this.levelIndex = index;
     this.params = makeParams({ ...level.params, barkCooldown: level.barkCooldown });
     this.world = createWorld(level);
     this.rng = makeRng(this.seed + level.id * 7919);

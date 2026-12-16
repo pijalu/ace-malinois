@@ -5,7 +5,8 @@
 
 import assert from 'node:assert/strict';
 import { Game, STATUS } from '../src/sim/game.js';
-import { LEVELS } from '../src/sim/levels.js';
+import { LEVELS, levelAt } from '../src/sim/levels.js';
+import { generateLevel } from '../src/sim/generator.js';
 import { computeAutoInput, computeDrivePoint } from '../src/sim/herd.js';
 import { makeRng } from '../src/core/vec2.js';
 import { directionOf, stepDirection } from '../src/anim/direction.js';
@@ -52,6 +53,16 @@ function step(state, n, _input) {
     // dog kinematics without input bias unless provided
     stepFlock(state, DT);
   }
+}
+
+/** Distance from a point to a segment (used by the generator fairness test). */
+function distToSegment(px, py, ax, ay, bx, by) {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const l2 = dx * dx + dy * dy || 1;
+  let t = ((px - ax) * dx + (py - ay) * dy) / l2;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(px - (ax + dx * t), py - (ay + dy * t));
 }
 
 // ---------------------------------------------------------------- stability
@@ -278,6 +289,70 @@ test('solvability: paper Pdrive autopilot wins every level (seeds 2024, 7)', () 
   for (const r of solvability) {
     console.log(
       `    L${r.level.padEnd(12)} seed ${String(r.seed).padEnd(5)} ${r.status} ${r.inPen}/${r.required} sheep  ${r.time}s / ${r.limit}s  (sim ${r.ms} ms)`,
+    );
+  }
+});
+
+// ----------------------------------------------------- endless generation
+test('generator: the same seed always yields the same meadow', () => {
+  for (const index of [5, 8, 13]) {
+    assert.deepEqual(generateLevel(index, 4242), generateLevel(index, 4242), `index ${index} is not deterministic`);
+  }
+  assert.notDeepEqual(generateLevel(6, 1), generateLevel(6, 2), 'different seeds must differ');
+});
+
+test('generator: levelAt falls through from authored to generated levels', () => {
+  assert.equal(levelAt(0, 7).name, LEVELS[0].name);
+  assert.equal(levelAt(LEVELS.length - 1, 7).name, LEVELS[LEVELS.length - 1].name);
+  const endless = levelAt(LEVELS.length, 7);
+  assert.equal(endless.endless, true);
+  assert.ok(endless.name.startsWith('Endless'), `name ${endless.name}`);
+  assert.ok(endless.time > 30 && endless.time <= 420, `time ${endless.time}`);
+});
+
+test('generator: fields are fair — corridor clear, obstacles inside, pen valid', () => {
+  for (let index = LEVELS.length; index < LEVELS.length + 12; index++) {
+    const lv = levelAt(index, 99);
+    const pen = lv.pen;
+    assert.ok(pen.x > 0 && pen.x + pen.w < lv.world.w, `index ${index}: pen out of bounds`);
+    assert.ok(pen.y > 0 && pen.y + pen.h < lv.world.h, `index ${index}: pen out of bounds`);
+    assert.equal(pen.gate.side, 'left', `index ${index}: gate must face the flock`);
+    assert.ok(pen.gate.width > 40 && pen.gate.width < pen.h, `index ${index}: gate width ${pen.gate.width}`);
+
+    let total = 0;
+    let cx = 0;
+    let cy = 0;
+    for (const c of lv.clusters) {
+      total += c.n;
+      cx += c.x;
+      cy += c.y;
+      assert.ok(c.x > 60 && c.x < lv.world.w * 0.45, `index ${index}: flock must start on the left`);
+      assert.ok(c.y > 60 && c.y < lv.world.h - 60, `index ${index}: flock out of bounds`);
+    }
+    assert.ok(total >= 14, `index ${index}: flock too small (${total})`);
+    cx /= lv.clusters.length;
+    cy /= lv.clusters.length;
+    const gate = { x: pen.x, y: pen.y + pen.h / 2 };
+
+    for (const o of lv.obstacles) {
+      assert.ok(o.x > 0 && o.x < lv.world.w && o.y > 0 && o.y < lv.world.h, `index ${index}: obstacle out of bounds`);
+      const inPenArea = o.x > pen.x - o.r && o.x < pen.x + pen.w + o.r && o.y > pen.y - o.r && o.y < pen.y + pen.h + o.r;
+      assert.ok(!inPenArea, `index ${index}: obstacle overlaps the pen`);
+      const d = distToSegment(o.x, o.y, cx, cy, gate.x, gate.y);
+      assert.ok(d > 260, `index ${index}: obstacle blocks the drive corridor (${d.toFixed(0)} units)`);
+    }
+  }
+});
+
+test('generator: the autopilot can win generated levels', () => {
+  for (const index of [LEVELS.length, LEVELS.length + 2, LEVELS.length + 5]) {
+    const g = new Game(index, { seed: 2024 });
+    g.start();
+    while (g.status === STATUS.PLAYING && g.time < g.level.time) g.update(DT, computeAutoInput(g));
+    assert.equal(
+      g.status,
+      STATUS.WON,
+      `endless index ${index} (${g.level.name}) won: inPen ${g.metrics.inPen}/${g.required} at ${g.time.toFixed(1)}s / ${g.level.time}s`,
     );
   }
 });

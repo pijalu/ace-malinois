@@ -231,8 +231,13 @@ export class SheepLife {
     }
 
     this.timer += dt;
-    if (this.timer >= this.dwell) this.setPose(pick(this.rng, SHEEP_NEXT[this.pose] || SHEEP_NEXT.stand));
+    if (this.timer >= this.dwell) this.setPose(this.nextPose());
     return this.pose;
+  }
+
+  /** Weighted pick from the transition table for the current pose. */
+  nextPose() {
+    return pick(this.rng, SHEEP_NEXT[this.pose] || SHEEP_NEXT.stand);
   }
 
   setPose(pose) {

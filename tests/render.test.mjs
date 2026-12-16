@@ -393,6 +393,38 @@ async function main() {
       await js('window.__ace.state.assist = false; return 1');
     });
 
+    await test('endless levels generate past the authored set, and quips reach the hint line', async () => {
+      const r = await js(`const A = window.__ace;
+        A.startLevel(6);
+        const g = A.game;
+        return {
+          level: A.levelIndex(),
+          name: g.level.name,
+          endless: Boolean(g.level.endless),
+          sheep: g.sheep.length,
+          obstacles: g.world.obstacles.length,
+          time: g.level.time,
+          seed: A.seed,
+        };`);
+      assert(r.endless === true, `level 7 is not generated (${r.name})`);
+      assert(r.level === 6, `levelIndex ${r.level}`);
+      assert(r.name.startsWith('Endless'), `name ${r.name}`);
+      assert(r.sheep >= 14, `generated flock has ${r.sheep} sheep`);
+      assert(r.obstacles >= 4, `generated field has ${r.obstacles} obstacles`);
+      assert(r.time >= 80, `generated clock is ${r.time}s`);
+      await sleep(500);
+      const hint = await js(`const A = window.__ace;
+        const ok = A.forceQuip('idle');
+        return { ok, text: document.getElementById('hint').textContent };`);
+      assert(hint.ok === true, 'the idle quip channel produced nothing');
+      assert(hint.text.length > 12, `hint line shows "${hint.text}"`);
+      // the quip must be cleared again, and the endless level must still render
+      await sleep(4500);
+      const after = await js(`return document.getElementById('hint').textContent`);
+      assert(after === '', `quip was never cleared: "${after}"`);
+      await shot('05-endless.png');
+    });
+
     await test('mobile portrait layout renders and controls stay on screen', async () => {
       await ab(['set', 'viewport', '390', '844']);
       await sleep(600);
