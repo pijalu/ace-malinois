@@ -8,6 +8,8 @@ import { Game, STATUS } from '../src/sim/game.js';
 import { LEVELS } from '../src/sim/levels.js';
 import { computeAutoInput, computeDrivePoint } from '../src/sim/herd.js';
 import { makeRng } from '../src/core/vec2.js';
+import { directionOf, stepDirection } from '../src/anim/direction.js';
+import { DogLife, SheepLife } from '../src/anim/life.js';
 import { createWorld, inPen, penCentre } from '../src/sim/world.js';
 import { makeParams } from '../src/sim/params.js';
 import { createSheep } from '../src/sim/sheep.js';
@@ -326,6 +328,102 @@ test('flow: required fraction is enforced (level 2 needs 90%, not 100%)', () => 
   const g = new Game(1, { seed: 13 });
   assert.equal(g.required, Math.ceil(24 * 0.9));
   assert.equal(g.required, 22);
+});
+
+// ---------------------------------------------------------------- living world
+test('direction: eight sectors, five sheets, mirrored leftward half', () => {
+  const expected = [
+    ['side', false],
+    ['fq', false],
+    ['front', false],
+    ['fq', true],
+    ['side', true],
+    ['bq', true],
+    ['back', false],
+    ['bq', false],
+  ];
+  for (let k = 0; k < 8; k++) {
+    const d = directionOf((k * Math.PI) / 4);
+    assert.equal(d.sector, k, `sector ${k}`);
+    assert.equal(d.view, expected[k][0], `view of sector ${k}`);
+    assert.equal(d.flip, expected[k][1], `flip of sector ${k}`);
+  }
+  // negative headings wrap into the same table
+  assert.equal(directionOf(-1).sector, 7);
+  assert.equal(directionOf(Math.PI * 2).sector, 0);
+});
+
+test('direction: hysteresis stops a wobbling heading from strobing the sheet', () => {
+  const st = { sector: null };
+  stepDirection(st, 0, 0.2);
+  assert.equal(st.sector, 0);
+  let switches = 0;
+  let prev = st.sector;
+  for (let i = 0; i < 60; i++) {
+    // +-0.19 rad around the 22.5 deg boundary: inside the 0.2 rad band
+    stepDirection(st, Math.PI / 8 + (i % 2 ? 0.19 : -0.19), 0.2);
+    if (st.sector !== prev) switches++;
+    prev = st.sector;
+  }
+  assert.equal(switches, 0, 'sector must not change while inside the hysteresis band');
+  // a real turn still switches immediately
+  stepDirection(st, Math.PI / 4, 0.2);
+  assert.equal(st.sector, 1);
+});
+
+test('dog life: the idle repertoire covers sit, look, lie, sleep, scratch and sniff', () => {
+  const life = new DogLife(7);
+  const seen = new Set();
+  for (let i = 0; i < 60 * 240; i++) {
+    life.update(1 / 60, 0);
+    seen.add(life.pose);
+  }
+  for (const pose of ['sit', 'look', 'lie', 'sleep', 'scratch', 'sniff']) {
+    assert.ok(seen.has(pose), `dog never reached pose '${pose}' (saw ${[...seen].join(', ')})`);
+  }
+  // walking overrides any idle pose, and the dog settles through a stand
+  life.update(1 / 60, 150);
+  assert.equal(life.pose, 'run');
+  for (let i = 0; i < 60; i++) life.update(1 / 60, 0);
+  assert.equal(life.pose, 'stand');
+});
+
+test('dog life: a bark interrupts the idle pose, then returns to it', () => {
+  const life = new DogLife(3);
+  for (let i = 0; i < 120; i++) life.update(1 / 60, 0);
+  const before = life.pose;
+  life.bark();
+  life.update(1 / 60, 0);
+  assert.equal(life.pose, 'bark');
+  for (let i = 0; i < 40; i++) life.update(1 / 60, 0);
+  assert.equal(life.pose, before, 'the dog should return to what it was doing');
+});
+
+test('sheep life: idle flock grazes, looks up and lies down; panic drops it to run', () => {
+  const life = new SheepLife(11);
+  const seen = new Set();
+  for (let i = 0; i < 60 * 180; i++) {
+    // a calm sheep still ambles at ~23 u/s in the flock model
+    life.update(1 / 60, 23, 0);
+    seen.add(life.pose);
+  }
+  for (const pose of ['graze', 'look', 'lie']) {
+    assert.ok(seen.has(pose), `sheep never reached pose '${pose}' (saw ${[...seen].join(', ')})`);
+  }
+  life.update(1 / 60, 0, 0.5);
+  assert.equal(life.pose, 'run', 'a panicking sheep must run');
+  life.update(1 / 60, 120, 0);
+  assert.equal(life.pose, 'run', 'a sprinting sheep must run');
+});
+
+test('sheep life: a nearby dog gets a lying sheep back on its feet', () => {
+  const life = new SheepLife(23);
+  for (let i = 0; i < 60 * 60 && life.pose !== 'lie'; i++) life.update(1 / 60, 0, 0);
+  if (life.pose === 'lie') {
+    life.disturbed();
+    assert.equal(life.pose, 'look');
+  }
+  assert.ok(['graze', 'look', 'lie'].includes(life.pose));
 });
 
 // ------------------------------------------------------------------- report

@@ -222,7 +222,7 @@ function handleEvents() {
   for (const ev of game.events) {
     if (ev.type === 'bark') {
       audio.bark();
-      renderer.spawnBark(ev.x, ev.y, game.params.fearRadius * game.params.barkRadiusMul);
+      renderer.onBark(game.dog, ev.x, ev.y, game.params.fearRadius * game.params.barkRadiusMul);
     } else if (ev.type === 'won') onWin();
     else if (ev.type === 'lost') onLose();
   }
