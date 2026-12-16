@@ -66,6 +66,7 @@ export class ActorArt {
     const img = o.assets[sheetKey(kind, pose, view, o.coat || '')];
     const frames = cfg.frames[pose] || cfg.frames.run;
     const fps = cfg.fps[pose] || cfg.fps.run;
+    const height = cfg.heights?.[pose] || cfg.height;
 
     // The gait rate is eased so a speed dip does not jump the cycle; idle poses
     // play at their own fixed rate. The cycle stays continuous across pose
@@ -85,7 +86,7 @@ export class ActorArt {
     const frame = Math.floor(phase * frames) % frames;
     // two soft bounces per stride, only while trotting
     const bobWorld = moving ? cfg.bob * st.rate * (0.5 - 0.5 * Math.cos(st.cycle * TAU * 2)) : 0;
-    return { img, frame, frames, flip: st.dir.flip, bobWorld, pose, view, st };
+    return { img, frame, frames, height, flip: st.dir.flip, bobWorld, pose, view, st };
   }
 }
 

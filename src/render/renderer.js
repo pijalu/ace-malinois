@@ -323,7 +323,7 @@ export class Renderer {
     const hop = s.panic > 0.15 ? Math.abs(Math.sin(this.time * 14 + s.id * 1.7)) * 4 * s.panic : 0;
     const scale = cam.project(s.x, s.y).scale;
     drawBillboard(ctx, cam, fr.img, {
-      height: ANIM.sheep.height * lamb,
+      height: fr.height * lamb,
       x: s.x,
       z: s.y,
       flip: fr.flip,
@@ -356,7 +356,7 @@ export class Renderer {
       assets: this.assets,
     });
     drawBillboard(ctx, cam, fr.img, {
-      height: ANIM.dog.height,
+      height: fr.height,
       x: d.x,
       z: d.y,
       flip: fr.flip,

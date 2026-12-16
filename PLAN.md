@@ -195,7 +195,10 @@ against limits 90 / 150 / 180 / 280 / 200.
   * frames are stepped cleanly (one drawing per interval) and the body gets a
     gait-synced vertical bob — an alpha cross-dissolve between two independently drawn
     poses double-exposed the silhouette (ghosting) instead of smoothing it, so it was
-    dropped; the smoothness comes from the coherent 6-frame cycle + eased rate;
+    dropped; smoothness comes from the coherent 6-frame cycle + eased rate, played
+    at 18 fps (dog) and 10 fps (sheep) at their reference speeds. Ambient strips
+    likewise advance by `fps / frameCount`, keeping their measured cadence equal
+    to the declared cadence;
   * the view is chosen per sector (`viewOf`: heading 0/+x → side, +y → front, −y → back,
     diagonals → front/back) with **hysteresis** (`VIEW_MARGIN` out of the boundary before
     it switches — the switch itself is immediate, since dissolving two differently drawn
@@ -319,11 +322,13 @@ Deterministic per entity seed, so tests can assert the repertoire is reached.
 
 As built (sheet inventory, see `src/render/sheets.js` for the enforced table):
 
-* Dog: `run` (side/fq/front/bq/back, 6 frames), `sit` (side/fq/front, 4),
-  `look`, `lie`, `sleep`, `scratch`, `sniff` (side, 4 each), `bark` (side, 3).
-  `stand` reuses the run sheet's standing frame; missing views fall back to the
-  nearest drawn one (`resolveView`), so an idle dog seen from behind still shows
-  its profile sheet mirrored, never a blank.
+* Dog: `run` (side/fq/front/bq/back, 6 frames), `stand` (side, 4), `sit`
+  (side/fq/front, 4), `look`, `lie`, `sleep`, `scratch`, `sniff` (side, 4 each),
+  `bark` (side, 3). Missing views fall back to the nearest drawn one
+  (`resolveView`), so an idle dog seen from behind still shows its profile sheet
+  mirrored, never a blank. Pose heights preserve physical scale: the curled sleep
+  sheet uses a 56-unit cell against the usual 88, keeping its body length aligned
+  with the running silhouette instead of enlarging the whole sleeping dog.
 * Sheep: `run` (side/fq/front/bq/back, 6), `graze` (side/fq, 4), `look` (side, 4),
   `lie` (side, 4) — each in three coats.
 
@@ -356,8 +361,11 @@ As built (`src/render/ambient.js`, `src/ui/quips.js`):
   flock follows on the timer.
 * **Mice**: four residents scurry in short darts near a home point, dive for the
   hole when the dog comes within 78 units, and pop back out 2-5 s later.
-* **Butterflies**: twelve flutter on Lissajous paths over the meadow, wing beat
-  driven by the flap sheet; purely visual.
+* **Butterflies**: twelve staggered residents enter from outside an edge over
+  four seconds, roam on Lissajous paths for 12-20 seconds, then leave over four
+  seconds and respawn offscreen. Smoothstep blends meet the orbit with continuous
+  position at every stage boundary; facing follows travel, and wing cadence comes
+  from the flap sheet's declared fps. Purely visual.
 * **Quips**: `src/ui/quips.js` holds four pools (`idle`, `bark`, `ambient`,
   `progress`) with per-kind cooldowns (14-26 s). The hint line is a single
   channel: a quip owns it for its TTL (`state.quipUntil`), then the level hint or
