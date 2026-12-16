@@ -5,10 +5,12 @@
 
 import assert from 'node:assert/strict';
 import { Game, STATUS } from '../src/sim/game.js';
-import { LEVELS } from '../src/sim/levels.js';
+import { LEVELS, levelAt } from '../src/sim/levels.js';
+import { generateLevel } from '../src/sim/generator.js';
 import { computeAutoInput, computeDrivePoint } from '../src/sim/herd.js';
-import { computeMetrics } from '../src/sim/metrics.js';
 import { makeRng } from '../src/core/vec2.js';
+import { directionOf, stepDirection } from '../src/anim/direction.js';
+import { DogLife, SheepLife } from '../src/anim/life.js';
 import { createWorld, inPen, penCentre } from '../src/sim/world.js';
 import { makeParams } from '../src/sim/params.js';
 import { createSheep } from '../src/sim/sheep.js';
@@ -45,12 +47,22 @@ function rig({ level = LEVELS[0], seed = 99, params = {} } = {}) {
   return { rng, world, p, sheep, dog, state };
 }
 
-function step(state, n, input) {
+function step(state, n, _input) {
   for (let i = 0; i < n; i++) {
     state.world.time += DT;
     // dog kinematics without input bias unless provided
     stepFlock(state, DT);
   }
+}
+
+/** Distance from a point to a segment (used by the generator fairness test). */
+function distToSegment(px, py, ax, ay, bx, by) {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const l2 = dx * dx + dy * dy || 1;
+  let t = ((px - ax) * dx + (py - ay) * dy) / l2;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(px - (ax + dx * t), py - (ay + dy * t));
 }
 
 // ---------------------------------------------------------------- stability
@@ -76,7 +88,7 @@ test('stability: 30 s of flocking produces no NaN and stays in bounds', () => {
 // ------------------------------------------------------------- fear response
 test('fear: sheep inside R_D are pushed away, sheep outside are unaffected', () => {
   const level = { ...LEVELS[0], obstacles: [], pen: { x: 5000, y: 5000, w: 10, h: 10 } };
-  const { world, p, sheep, dog, state } = rig({ level, params: { noise: 0 } });
+  const { p, sheep, dog, state } = rig({ level, params: { noise: 0 } });
   // one sheep 50 units from the dog, one 400 units away
   const near = createSheep(dog.x + 50, dog.y, makeRng(1), Math.PI);
   const far = createSheep(dog.x + 400, dog.y + 300, makeRng(2), 0);
@@ -111,7 +123,7 @@ test('fear: 12 sheep within R_D all move away from the dog', () => {
 test('bark: larger displacement than no-bark, and cooldown blocks re-bark', () => {
   function measure(useBark) {
     const level = { ...LEVELS[0], obstacles: [], pen: { x: 5000, y: 5000, w: 10, h: 10 } };
-    const { sheep, dog, state, rng } = rig({ level, params: { noise: 0 }, seed: 4242 });
+    const { sheep, dog, state } = rig({ level, params: { noise: 0 }, seed: 4242 });
     const r2 = makeRng(4242);
     // ring of sheep at ~ 1.6 * fearRadius: outside base radius, inside bark radius
     for (let i = 0; i < 16; i++) {
@@ -186,7 +198,7 @@ test('metrics: collide-free pressure keeps sheep from stacking', () => {
 // --------------------------------------------------------------- fence/gate
 test('fence: sheep cannot pass the pen wall except through the gate', () => {
   const level = LEVELS[0];
-  const { world, p, sheep, dog, state } = rig({ level, params: { noise: 0 } });
+  const { world, sheep, state } = rig({ level, params: { noise: 0 } });
   // sheep right next to the pen's top wall, pushing down into the pen
   const pen = world.pen;
   const s = createSheep(pen.x + pen.w * 0.75, pen.y - 24, makeRng(3), Math.PI / 2);
@@ -262,7 +274,7 @@ test('solvability: paper Pdrive autopilot wins every level (seeds 2024, 7)', () 
         status: g.status,
         inPen: g.metrics.inPen,
         required: g.required,
-        time: +g.time.toFixed(1),
+        time: Number(g.time.toFixed(1)),
         limit: g.level.time,
         ms: Date.now() - t0,
       });
@@ -277,6 +289,70 @@ test('solvability: paper Pdrive autopilot wins every level (seeds 2024, 7)', () 
   for (const r of solvability) {
     console.log(
       `    L${r.level.padEnd(12)} seed ${String(r.seed).padEnd(5)} ${r.status} ${r.inPen}/${r.required} sheep  ${r.time}s / ${r.limit}s  (sim ${r.ms} ms)`,
+    );
+  }
+});
+
+// ----------------------------------------------------- endless generation
+test('generator: the same seed always yields the same meadow', () => {
+  for (const index of [5, 8, 13]) {
+    assert.deepEqual(generateLevel(index, 4242), generateLevel(index, 4242), `index ${index} is not deterministic`);
+  }
+  assert.notDeepEqual(generateLevel(6, 1), generateLevel(6, 2), 'different seeds must differ');
+});
+
+test('generator: levelAt falls through from authored to generated levels', () => {
+  assert.equal(levelAt(0, 7).name, LEVELS[0].name);
+  assert.equal(levelAt(LEVELS.length - 1, 7).name, LEVELS[LEVELS.length - 1].name);
+  const endless = levelAt(LEVELS.length, 7);
+  assert.equal(endless.endless, true);
+  assert.ok(endless.name.startsWith('Endless'), `name ${endless.name}`);
+  assert.ok(endless.time > 30 && endless.time <= 420, `time ${endless.time}`);
+});
+
+test('generator: fields are fair — corridor clear, obstacles inside, pen valid', () => {
+  for (let index = LEVELS.length; index < LEVELS.length + 12; index++) {
+    const lv = levelAt(index, 99);
+    const pen = lv.pen;
+    assert.ok(pen.x > 0 && pen.x + pen.w < lv.world.w, `index ${index}: pen out of bounds`);
+    assert.ok(pen.y > 0 && pen.y + pen.h < lv.world.h, `index ${index}: pen out of bounds`);
+    assert.equal(pen.gate.side, 'left', `index ${index}: gate must face the flock`);
+    assert.ok(pen.gate.width > 40 && pen.gate.width < pen.h, `index ${index}: gate width ${pen.gate.width}`);
+
+    let total = 0;
+    let cx = 0;
+    let cy = 0;
+    for (const c of lv.clusters) {
+      total += c.n;
+      cx += c.x;
+      cy += c.y;
+      assert.ok(c.x > 60 && c.x < lv.world.w * 0.45, `index ${index}: flock must start on the left`);
+      assert.ok(c.y > 60 && c.y < lv.world.h - 60, `index ${index}: flock out of bounds`);
+    }
+    assert.ok(total >= 14, `index ${index}: flock too small (${total})`);
+    cx /= lv.clusters.length;
+    cy /= lv.clusters.length;
+    const gate = { x: pen.x, y: pen.y + pen.h / 2 };
+
+    for (const o of lv.obstacles) {
+      assert.ok(o.x > 0 && o.x < lv.world.w && o.y > 0 && o.y < lv.world.h, `index ${index}: obstacle out of bounds`);
+      const inPenArea = o.x > pen.x - o.r && o.x < pen.x + pen.w + o.r && o.y > pen.y - o.r && o.y < pen.y + pen.h + o.r;
+      assert.ok(!inPenArea, `index ${index}: obstacle overlaps the pen`);
+      const d = distToSegment(o.x, o.y, cx, cy, gate.x, gate.y);
+      assert.ok(d > 260, `index ${index}: obstacle blocks the drive corridor (${d.toFixed(0)} units)`);
+    }
+  }
+});
+
+test('generator: the autopilot can win generated levels', () => {
+  for (const index of [LEVELS.length, LEVELS.length + 2, LEVELS.length + 5]) {
+    const g = new Game(index, { seed: 2024 });
+    g.start();
+    while (g.status === STATUS.PLAYING && g.time < g.level.time) g.update(DT, computeAutoInput(g));
+    assert.equal(
+      g.status,
+      STATUS.WON,
+      `endless index ${index} (${g.level.name}) won: inPen ${g.metrics.inPen}/${g.required} at ${g.time.toFixed(1)}s / ${g.level.time}s`,
     );
   }
 });
@@ -327,6 +403,102 @@ test('flow: required fraction is enforced (level 2 needs 90%, not 100%)', () => 
   const g = new Game(1, { seed: 13 });
   assert.equal(g.required, Math.ceil(24 * 0.9));
   assert.equal(g.required, 22);
+});
+
+// ---------------------------------------------------------------- living world
+test('direction: eight sectors, five sheets, mirrored leftward half', () => {
+  const expected = [
+    ['side', false],
+    ['fq', false],
+    ['front', false],
+    ['fq', true],
+    ['side', true],
+    ['bq', true],
+    ['back', false],
+    ['bq', false],
+  ];
+  for (let k = 0; k < 8; k++) {
+    const d = directionOf((k * Math.PI) / 4);
+    assert.equal(d.sector, k, `sector ${k}`);
+    assert.equal(d.view, expected[k][0], `view of sector ${k}`);
+    assert.equal(d.flip, expected[k][1], `flip of sector ${k}`);
+  }
+  // negative headings wrap into the same table
+  assert.equal(directionOf(-1).sector, 7);
+  assert.equal(directionOf(Math.PI * 2).sector, 0);
+});
+
+test('direction: hysteresis stops a wobbling heading from strobing the sheet', () => {
+  const st = { sector: null };
+  stepDirection(st, 0, 0.2);
+  assert.equal(st.sector, 0);
+  let switches = 0;
+  let prev = st.sector;
+  for (let i = 0; i < 60; i++) {
+    // +-0.19 rad around the 22.5 deg boundary: inside the 0.2 rad band
+    stepDirection(st, Math.PI / 8 + (i % 2 ? 0.19 : -0.19), 0.2);
+    if (st.sector !== prev) switches++;
+    prev = st.sector;
+  }
+  assert.equal(switches, 0, 'sector must not change while inside the hysteresis band');
+  // a real turn still switches immediately
+  stepDirection(st, Math.PI / 4, 0.2);
+  assert.equal(st.sector, 1);
+});
+
+test('dog life: the idle repertoire covers sit, look, lie, sleep, scratch and sniff', () => {
+  const life = new DogLife(7);
+  const seen = new Set();
+  for (let i = 0; i < 60 * 240; i++) {
+    life.update(1 / 60, 0);
+    seen.add(life.pose);
+  }
+  for (const pose of ['sit', 'look', 'lie', 'sleep', 'scratch', 'sniff']) {
+    assert.ok(seen.has(pose), `dog never reached pose '${pose}' (saw ${[...seen].join(', ')})`);
+  }
+  // walking overrides any idle pose, and the dog settles through a stand
+  life.update(1 / 60, 150);
+  assert.equal(life.pose, 'run');
+  for (let i = 0; i < 60; i++) life.update(1 / 60, 0);
+  assert.equal(life.pose, 'stand');
+});
+
+test('dog life: a bark interrupts the idle pose, then returns to it', () => {
+  const life = new DogLife(3);
+  for (let i = 0; i < 120; i++) life.update(1 / 60, 0);
+  const before = life.pose;
+  life.bark();
+  life.update(1 / 60, 0);
+  assert.equal(life.pose, 'bark');
+  for (let i = 0; i < 40; i++) life.update(1 / 60, 0);
+  assert.equal(life.pose, before, 'the dog should return to what it was doing');
+});
+
+test('sheep life: idle flock grazes, looks up and lies down; panic drops it to run', () => {
+  const life = new SheepLife(11);
+  const seen = new Set();
+  for (let i = 0; i < 60 * 180; i++) {
+    // a calm sheep still ambles at ~23 u/s in the flock model
+    life.update(1 / 60, 23, 0);
+    seen.add(life.pose);
+  }
+  for (const pose of ['graze', 'look', 'lie']) {
+    assert.ok(seen.has(pose), `sheep never reached pose '${pose}' (saw ${[...seen].join(', ')})`);
+  }
+  life.update(1 / 60, 0, 0.5);
+  assert.equal(life.pose, 'run', 'a panicking sheep must run');
+  life.update(1 / 60, 120, 0);
+  assert.equal(life.pose, 'run', 'a sprinting sheep must run');
+});
+
+test('sheep life: a nearby dog gets a lying sheep back on its feet', () => {
+  const life = new SheepLife(23);
+  for (let i = 0; i < 60 * 60 && life.pose !== 'lie'; i++) life.update(1 / 60, 0, 0);
+  if (life.pose === 'lie') {
+    life.disturbed();
+    assert.equal(life.pose, 'look');
+  }
+  assert.ok(['graze', 'look', 'lie'].includes(life.pose));
 });
 
 // ------------------------------------------------------------------- report

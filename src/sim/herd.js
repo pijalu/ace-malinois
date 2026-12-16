@@ -52,12 +52,8 @@ function routeGoal(world, aim, goal) {
   return world.gatePoint || goal;
 }
 
-export function computeDrivePoint(world, sheep, params, opts = {}) {
-  const ldrive = opts.ldrive !== undefined ? opts.ldrive : params.fearRadius * 0.78;
-  const lsep = opts.lsep !== undefined ? opts.lsep : params.fearRadius * 2.4;
-  if (!sheep.length) return null;
-  const target = opts.target || penCentre(world.pen);
-
+/** Barycentre of the free (unpenned) flock, or null when every sheep is in. */
+function freeBarycentre(world, sheep) {
   let bx = 0;
   let by = 0;
   let free = 0;
@@ -69,10 +65,11 @@ export function computeDrivePoint(world, sheep, params, opts = {}) {
     free++;
   }
   if (free === 0) return null;
-  bx /= free;
-  by /= free;
+  return { x: bx / free, y: by / free, free };
+}
 
-  // Most distant sheep from the barycenter (stray candidate).
+/** Free sheep farthest from the flock barycentre (the stray candidate). */
+function findStray(world, sheep, bx, by) {
   let stray = null;
   let strayD2 = 0;
   for (const s of sheep) {
@@ -83,45 +80,72 @@ export function computeDrivePoint(world, sheep, params, opts = {}) {
       stray = s;
     }
   }
+  return { stray, strayD2 };
+}
+
+/** The drive point: `ldrive` behind the anchor, on the far side from the goal. */
+function behindPoint(anchor, goal, ldrive, mode) {
+  const d = dist(anchor.x, anchor.y, goal.x, goal.y) || 1;
+  return {
+    x: anchor.x - ((goal.x - anchor.x) / d) * ldrive,
+    y: anchor.y - ((goal.y - anchor.y) / d) * ldrive,
+    mode,
+    ldrive,
+    anchor: { x: anchor.x, y: anchor.y },
+    goal: { x: goal.x, y: goal.y },
+  };
+}
+
+export function computeDrivePoint(world, sheep, params, opts = {}) {
+  const ldrive = opts.ldrive !== undefined ? opts.ldrive : params.fearRadius * 0.78;
+  const lsep = opts.lsep !== undefined ? opts.lsep : params.fearRadius * 2.4;
+  if (!sheep.length) return null;
+  const target = opts.target || penCentre(world.pen);
+
+  const bary = freeBarycentre(world, sheep);
+  if (!bary) return null;
+  const { x: bx, y: by, free } = bary;
+  const { stray, strayD2 } = findStray(world, sheep, bx, by);
 
   // Last straggler: drive it straight to the gate (there is no flock left to
   // gather it back into).
-  if (free === 1 && stray) {
-    const gate = world.gatePoint || target;
-    const d = dist(stray.x, stray.y, gate.x, gate.y) || 1;
-    return {
-      x: stray.x - ((gate.x - stray.x) / d) * ldrive,
-      y: stray.y - ((gate.y - stray.y) / d) * ldrive,
-      mode: 'stray',
-      ldrive,
-      anchor: { x: stray.x, y: stray.y },
-      goal: { x: gate.x, y: gate.y },
-    };
-  }
+  if (free === 1 && stray) return behindPoint(stray, world.gatePoint || target, ldrive, 'stray');
 
   if (stray && Math.sqrt(strayD2) > lsep) {
     const anchor = { x: stray.x, y: stray.y };
-    const goal = routeGoal(world, anchor, { x: bx, y: by });
-    const d = dist(anchor.x, anchor.y, goal.x, goal.y) || 1;
-    return {
-      x: anchor.x - ((goal.x - anchor.x) / d) * ldrive,
-      y: anchor.y - ((goal.y - anchor.y) / d) * ldrive,
-      mode: 'stray',
-      ldrive,
-      anchor,
-      goal,
-    };
+    return behindPoint(anchor, routeGoal(world, anchor, { x: bx, y: by }), ldrive, 'stray');
   }
 
-  const d = dist(bx, by, target.x, target.y) || 1;
-  return {
-    x: bx - ((target.x - bx) / d) * ldrive,
-    y: by - ((target.y - by) / d) * ldrive,
-    mode: 'drive',
-    ldrive,
-    anchor: { x: bx, y: by },
-    goal: { x: target.x, y: target.y },
-  };
+  return behindPoint({ x: bx, y: by }, target, ldrive, 'drive');
+}
+
+/** Flank angle preference: smallest deviation from the ideal push first. */
+const FLANK_ANGLES = [0.6, -0.6, 1.1, -1.1, 1.6, -1.6];
+
+/**
+ * Keep the drive point inside the field: if the ideal spot is out of bounds,
+ * rotate the push direction until the behind-point fits (preferring the smallest
+ * flank), so the dog never pins the flock against a wall.
+ */
+function flankedTarget(world, dp, margin) {
+  const inside = (x, y) => x > margin && y > margin && x < world.w - margin && y < world.h - margin;
+  const clamped = { x: clamp(dp.x, margin, world.w - margin), y: clamp(dp.y, margin, world.h - margin) };
+  if (inside(dp.x, dp.y)) return clamped;
+  const gx = dp.goal.x - dp.anchor.x;
+  const gy = dp.goal.y - dp.anchor.y;
+  const gm = Math.hypot(gx, gy) || 1;
+  const dx = gx / gm;
+  const dy = gy / gm;
+  for (const a of FLANK_ANGLES) {
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    const rx = dx * ca - dy * sa;
+    const ry = dx * sa + dy * ca;
+    const px = dp.anchor.x - rx * dp.ldrive;
+    const py = dp.anchor.y - ry * dp.ldrive;
+    if (inside(px, py)) return { x: px, y: py };
+  }
+  return clamped;
 }
 
 /**
@@ -134,33 +158,7 @@ export function computeAutoInput(game, opts = {}) {
   if (!sheep.length) return {};
   const dp = computeDrivePoint(world, sheep, params, opts);
   if (!dp) return {};
-  const margin = 34;
-  const inside = (x, y) => x > margin && y > margin && x < world.w - margin && y < world.h - margin;
-
-  let target = { x: clamp(dp.x, margin, world.w - margin), y: clamp(dp.y, margin, world.h - margin) };
-
-  if (!inside(dp.x, dp.y)) {
-    // Desired push direction (anchor -> goal); try flanking angles until the
-    // behind-point fits inside the field, preferring the smallest deviation.
-    const gx = dp.goal.x - dp.anchor.x;
-    const gy = dp.goal.y - dp.anchor.y;
-    const gm = Math.hypot(gx, gy) || 1;
-    const dx = gx / gm;
-    const dy = gy / gm;
-    const angles = [0.6, -0.6, 1.1, -1.1, 1.6, -1.6];
-    for (const a of angles) {
-      const ca = Math.cos(a);
-      const sa = Math.sin(a);
-      const rx = dx * ca - dy * sa;
-      const ry = dx * sa + dy * ca;
-      const px = dp.anchor.x - rx * dp.ldrive;
-      const py = dp.anchor.y - ry * dp.ldrive;
-      if (inside(px, py)) {
-        target = { x: px, y: py };
-        break;
-      }
-    }
-  }
+  const target = flankedTarget(world, dp, 34);
 
   const dDogFlock = Math.hypot(dog.x - dp.anchor.x, dog.y - dp.anchor.y);
   const toTarget = Math.hypot(dog.x - target.x, dog.y - target.y);

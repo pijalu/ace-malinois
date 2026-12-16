@@ -39,7 +39,10 @@ async function test(name, fn) {
   }
 }
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const sleep = (ms) =>
+  new Promise((r) => {
+    setTimeout(r, ms);
+  });
 const assert = (cond, msg) => {
   if (!cond) throw new Error(msg);
 };
@@ -78,8 +81,8 @@ async function ev(expr) {
   return data.result;
 }
 
-/** Evaluate a function body in an IIFE; `return` a value to get it back. */
-const js = (body) => ev(`(()=>{${body}})()`);
+/** Evaluate an async function body in an IIFE; `return` a value to get it back. */
+const js = (body) => ev(`(async()=>{${body}})()`);
 
 /** Full-page screenshot into screenshots/ and return its bytes. */
 async function shot(name) {
@@ -121,9 +124,11 @@ async function main() {
       const keys = await js('return Object.keys(window.__ace.renderer.assets)');
       assert(keys.length >= 20, `only ${keys.length} assets loaded`);
       for (const need of [
-        'dog_front', 'dog_back', 'dog_side', 'sheep_front', 'sheep_back', 'sheep_side',
-        'sheep_grey_front', 'sheep_grey_back', 'sheep_grey_side',
-        'sheep_brown_front', 'sheep_brown_back', 'sheep_brown_side',
+        'dog_run_side', 'dog_run_front', 'dog_run_back', 'dog_sit_side', 'dog_look_side',
+        'dog_lie_side', 'dog_sleep_side', 'dog_scratch_side', 'dog_sniff_side', 'dog_bark_side',
+        'sheep_run_side', 'sheep_run_front', 'sheep_run_back', 'sheep_graze_side',
+        'sheep_grey_run_side', 'sheep_grey_graze_side', 'sheep_brown_lie_side',
+        'bird_fly', 'mouse_run', 'butterfly_fly',
         'rock', 'rock2', 'tree', 'bush',
         'decor_grass', 'decor_daisy', 'decor_dandelion', 'decor_pebbles',
         'grass', 'pen', 'mud',
@@ -176,19 +181,23 @@ async function main() {
     });
 
     await test('run cycle advances while the dog is moving', async () => {
-      const a = await js('const st = window.__ace.renderer.anim.get(window.__ace.game.dog); return st ? st.phase : 0');
+      const cycle = () =>
+        js(`const st = window.__ace.renderer.actors.stateOf(window.__ace.game.dog, 'dog'); return st.cycle`);
+      const a = await cycle();
       await sleep(700);
-      const b = await js('const st = window.__ace.renderer.anim.get(window.__ace.game.dog); return st ? st.phase : 0');
-      assert(b > a + 1, `animation phase stalled (${a.toFixed(2)} -> ${b.toFixed(2)})`);
+      const b = await cycle();
+      assert(b > a + 0.5, `animation cycle stalled (${a.toFixed(2)} -> ${b.toFixed(2)})`);
     });
 
-    await test('every animation strip holds 6 separate frames (no merged frames)', async () => {
+    await test('every animation strip holds its declared frames (no merged frames)', async () => {
       // A strip whose drawings were merged into fewer frames than it declares
       // renders two animals / a cut frame at once and that reads as flicker, so
       // count the alpha column clusters in the sheet itself.
       const res = await js(`const A = window.__ace.renderer.assets;
-        const keys = ['dog_front', 'dog_back', 'dog_side', 'sheep_front', 'sheep_back', 'sheep_side',
-          'sheep_grey_front', 'sheep_grey_side', 'sheep_brown_back'];
+        const keys = ['dog_run_side', 'dog_run_front', 'dog_run_back', 'dog_sit_side',
+          'dog_sleep_side', 'dog_bark_side', 'sheep_run_side', 'sheep_run_front',
+          'sheep_graze_side', 'sheep_grey_lie_side', 'sheep_brown_look_side',
+          'bird_fly', 'mouse_run', 'butterfly_fly'];
         const out = {};
         for (const k of keys) {
           const im = A[k];
@@ -208,52 +217,89 @@ async function main() {
           out[k] = runs;
         }
         return out;`);
+      const frames = await js(`const M = await import('/src/render/sheets.js');
+        const out = {};
+        for (const [kind, cfg] of Object.entries(M.ANIM)) {
+          for (const coat of cfg.coats) {
+            for (const [pose, views] of Object.entries(cfg.poses)) {
+              for (const view of views) out[kind + coat + '_' + pose + '_' + view] = cfg.frames[pose];
+            }
+          }
+        }
+        for (const [k, cfg] of Object.entries(M.CRITTERS)) out[k] = cfg.frames;
+        return out;`);
       for (const [k, n] of Object.entries(res)) {
-        assert(n === 6, `${k} has ${n} frame clusters, expected 6`);
+        assert(n === frames[k], `${k} has ${n} frame clusters, expected ${frames[k]}`);
       }
     });
 
-    await test('views pick front/back/side by heading, mirror, and hysteresis', async () => {
-      const r = await js(`const R = window.__ace.renderer, A = R.assets;
-        const grey = { front: 'sheep_grey_front', back: 'sheep_grey_back', side: 'sheep_grey_side' };
-        return {
-          downRight: R.animSheet('dog', 1.2) === A.dog_front,
-          downLeft: R.animSheet('dog', 2.0) === A.dog_front,
-          upRight: R.animSheet('dog', -1.2) === A.dog_back,
-          upLeft: R.animSheet('dog', -2.0) === A.dog_back,
-          right: R.animSheet('dog', 0) === A.dog_side,
-          left: R.animSheet('dog', Math.PI) === A.dog_side,
-          flipDownRight: R.flipFor(1.2),
-          flipDownLeft: R.flipFor(2.0),
-          flipUpRight: R.flipFor(-1.2),
-          flipUpLeft: R.flipFor(-2.0),
-          flipRight: R.flipFor(0),
-          flipLeft: R.flipFor(Math.PI),
-          greySide: R.animSheet('sheep', 0, grey) === A.sheep_grey_side,
-          greyFront: R.animSheet('sheep', 1.2, grey) === A.sheep_grey_front,
-        }`);
-      assert(r.downRight && r.downLeft, 'moving toward the camera should use the front sheet');
-      assert(r.upRight && r.upLeft, 'moving away should use the back sheet');
-      assert(r.right && r.left, 'pure horizontal travel should use the side profile sheet');
-      assert(!r.flipDownRight && r.flipDownLeft, 'front sheet should mirror only when running left');
-      assert(r.flipUpRight && !r.flipUpLeft, 'back sheet should mirror only when running right');
-      assert(!r.flipRight && r.flipLeft, 'side profile should mirror only when running left');
-      assert(r.greySide && r.greyFront, 'sheep coat variants are not selectable');
-
-      // hysteresis: a heading wobbling just across the front/side boundary must
-      // not flip the view back and forth every frame
-      const h = await js(`const R = window.__ace.renderer;
-        const e = { h: 0 };
-        const st = R.animState(e);
-        let switches = 0, prev = null;
+    await test('eight heading sectors with hysteresis drive view and mirroring', async () => {
+      const r = await js(`const D = await import('/src/anim/direction.js');
+        const views = [];
+        for (let k = 0; k < 8; k++) views.push(D.directionOf(k * Math.PI / 4));
+        // hysteresis: wobble the heading across the sector edge and count switches
+        const st = { sector: null };
+        D.stepDirection(st, 0, 0.2);
+        let switches = 0, prev = st.sector;
         for (let i = 0; i < 60; i++) {
-          e.h = 0.78 + (i % 2 ? 0.05 : -0.05); // 0.73..0.83 rad, straddling 45 deg
-          const v = R.viewFor(st, e.h);
-          if (prev !== null && v !== prev) switches++;
-          prev = v;
+          const h = (i % 2 ? 0.19 : -0.19) + Math.PI / 8; // straddling the 22.5 deg edge
+          D.stepDirection(st, h, 0.2);
+          if (st.sector !== prev) switches++;
+          prev = st.sector;
         }
-        return switches;`);
-      assert(h === 0, `view flickered ${h} times while the heading wobbled at the sector edge`);
+        const back = { sector: null };
+        D.stepDirection(back, 0, 0.2);
+        D.stepDirection(back, Math.PI, 0.2);
+        return { views, switches, half: back.sector };`);
+      const expectViews = ['side', 'fq', 'front', 'fq', 'side', 'bq', 'back', 'bq'];
+      const expectFlip = [false, false, false, true, true, true, false, false];
+      r.views.forEach((d, k) => {
+        assert(d.view === expectViews[k], `sector ${k} view ${d.view}, expected ${expectViews[k]}`);
+        assert(d.flip === expectFlip[k], `sector ${k} flip ${d.flip}, expected ${expectFlip[k]}`);
+      });
+      assert(r.switches === 0, `view flickered ${r.switches} times at the sector edge`);
+      assert(r.half === 4, `turning around landed in sector ${r.half}, expected 4`);
+    });
+
+    await test('the idle dog changes pose and the flock grazes', async () => {
+      const poses = await js(`const A = window.__ace.renderer.actors;
+        const g = window.__ace.game;
+        const seen = new Set();
+        for (let i = 0; i < 40; i++) {
+          for (const s of g.sheep) seen.add('sheep:' + A.lifeOf(s, 'sheep').pose);
+          seen.add('dog:' + A.lifeOf(g.dog, 'dog').pose);
+          await new Promise((r) => setTimeout(r, 150));
+        }
+        return [...seen];`);
+      assert(poses.some((p) => p.startsWith('sheep:graze')), 'no sheep grazed');
+      assert(
+        poses.some((p) => !['sheep:run', 'sheep:stand', 'sheep:graze'].includes(p)),
+        `sheep never left the graze/stand cycle: ${poses.join(', ')}`,
+      );
+      assert(
+        poses.some((p) => !['dog:run', 'dog:stand'].includes(p)),
+        `the dog only ran or stood: ${poses.join(', ')}`,
+      );
+    });
+
+    await test('ambient critters are alive and a bark flushes the birds', async () => {
+      const r = await js(`const R = window.__ace.renderer;
+        const c = R.ambient.critters;
+        const kinds = {
+          bird: c.filter((x) => x.type === 'bird').length,
+          mouse: c.filter((x) => x.type === 'mouse').length,
+          butterfly: c.filter((x) => x.type === 'butterfly').length,
+        };
+        R.ambient.spawnFlock(window.__ace.game.world);
+        const birds = R.ambient.critters.filter((x) => x.type === 'bird');
+        const before = birds.map((b) => b.elevSpeed);
+        R.onBark(window.__ace.game.dog, birds[0].x, birds[0].y, 260);
+        const after = birds.map((b) => b.elevSpeed);
+        return { kinds, flushed: after.filter((v, i) => v > before[i]).length, dogs: birds.length };`);
+      assert(r.kinds.mouse >= 2, `only ${r.kinds.mouse} mice`);
+      assert(r.kinds.butterfly >= 4, `only ${r.kinds.butterfly} butterflies`);
+      assert(r.dogs >= 3, `flock has ${r.dogs} birds`);
+      assert(r.flushed >= 1, 'the bark did not flush any bird');
     });
 
     await test('bark button fires a bark and starts the cooldown', async () => {
@@ -347,6 +393,38 @@ async function main() {
       await js('window.__ace.state.assist = false; return 1');
     });
 
+    await test('endless levels generate past the authored set, and quips reach the hint line', async () => {
+      const r = await js(`const A = window.__ace;
+        A.startLevel(6);
+        const g = A.game;
+        return {
+          level: A.levelIndex(),
+          name: g.level.name,
+          endless: Boolean(g.level.endless),
+          sheep: g.sheep.length,
+          obstacles: g.world.obstacles.length,
+          time: g.level.time,
+          seed: A.seed,
+        };`);
+      assert(r.endless === true, `level 7 is not generated (${r.name})`);
+      assert(r.level === 6, `levelIndex ${r.level}`);
+      assert(r.name.startsWith('Endless'), `name ${r.name}`);
+      assert(r.sheep >= 14, `generated flock has ${r.sheep} sheep`);
+      assert(r.obstacles >= 4, `generated field has ${r.obstacles} obstacles`);
+      assert(r.time >= 80, `generated clock is ${r.time}s`);
+      await sleep(500);
+      const hint = await js(`const A = window.__ace;
+        const ok = A.forceQuip('idle');
+        return { ok, text: document.getElementById('hint').textContent };`);
+      assert(hint.ok === true, 'the idle quip channel produced nothing');
+      assert(hint.text.length > 12, `hint line shows "${hint.text}"`);
+      // the quip must be cleared again, and the endless level must still render
+      await sleep(4500);
+      const after = await js(`return document.getElementById('hint').textContent`);
+      assert(after === '', `quip was never cleared: "${after}"`);
+      await shot('05-endless.png');
+    });
+
     await test('mobile portrait layout renders and controls stay on screen', async () => {
       await ab(['set', 'viewport', '390', '844']);
       await sleep(600);
@@ -384,7 +462,9 @@ async function main() {
     } catch {
       /* session may already be gone */
     }
-    await new Promise((r) => server.close(r));
+    await new Promise((r) => {
+      server.close(r);
+    });
   }
 
   console.log(`\n${passed} passed, ${failures.length} failed`);

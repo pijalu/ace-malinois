@@ -2,7 +2,10 @@
 // obstacles / viscosity / wind and tightens the time limit (PLAN.md §5).
 //
 // Coordinates are world units. The pen gate always faces the flock start so the
-// dog can herd "through" the gate.
+// dog can herd "through" the gate. Levels past the authored set are generated
+// (see generator.js): endless play seeded by the run seed.
+
+import { generateLevel } from './generator.js';
 
 export const LEVELS = [
   {
@@ -117,3 +120,15 @@ export const LEVELS = [
     params: { fearRadius: 88 },
   },
 ];
+
+/** Number of hand-authored levels; anything past this is generated. */
+export const AUTHORED_LEVELS = LEVELS.length;
+
+/**
+ * Level for an index: the authored levels first, then endless generated ones.
+ * The seed makes the endless fields reproducible.
+ */
+export function levelAt(index, seed = 1337) {
+  if (index < LEVELS.length) return LEVELS[Math.max(0, index)];
+  return generateLevel(index, seed);
+}

@@ -1,23 +1,10 @@
 // Asset loading. All art is generated (see tools/process_sprites.py) and loaded
 // once at boot; nothing here blocks the simulation.
 
-export const ASSETS = {
-  // 6-frame animation strips; the renderer picks front/back/side by heading
-  // (side is the profile facing right) and mirrors horizontally for leftward
-  // motion.
-  dog_front: 'assets/sprites/dog_front.png',
-  dog_back: 'assets/sprites/dog_back.png',
-  dog_side: 'assets/sprites/dog_side.png',
-  sheep_front: 'assets/sprites/sheep_front.png',
-  sheep_back: 'assets/sprites/sheep_back.png',
-  sheep_side: 'assets/sprites/sheep_side.png',
-  // sheep coat variants (same 6-frame geometry, graded wool)
-  sheep_grey_front: 'assets/sprites/sheep_grey_front.png',
-  sheep_grey_back: 'assets/sprites/sheep_grey_back.png',
-  sheep_grey_side: 'assets/sprites/sheep_grey_side.png',
-  sheep_brown_front: 'assets/sprites/sheep_brown_front.png',
-  sheep_brown_back: 'assets/sprites/sheep_brown_back.png',
-  sheep_brown_side: 'assets/sprites/sheep_brown_side.png',
+import { CRITTERS, characterSheets, critterSheets } from './sheets.js';
+
+/** Static assets that are not animated character sheets. */
+const STATIC_ASSETS = {
   // prop variants
   rock: 'assets/sprites/rock.png',
   rock2: 'assets/sprites/rock2.png',
@@ -33,6 +20,23 @@ export const ASSETS = {
   pen: 'assets/sprites/pen.jpg',
   mud: 'assets/sprites/mud.jpg',
 };
+
+/**
+ * Full manifest: static art plus every character pose/view sheet and every
+ * ambient critter strip, generated from the tables in sheets.js so the game and
+ * the sprite pipeline cannot drift apart.
+ */
+export const ASSETS = (() => {
+  const out = { ...STATIC_ASSETS };
+  for (const { key, path } of characterSheets()) out[key] = path;
+  for (const { key, path } of critterSheets()) out[key] = path;
+  return out;
+})();
+
+/** Number of frames in a critter strip. */
+export const CRITTER_FRAMES = Object.fromEntries(
+  Object.entries(CRITTERS).map(([key, cfg]) => [key, cfg.frames]),
+);
 
 function loadImage(src) {
   return new Promise((resolve, reject) => {

@@ -9,10 +9,23 @@ import { Renderer } from './render/renderer.js';
 import { Input } from './ui/input.js';
 import { HUD } from './ui/hud.js';
 import { Audio } from './ui/audio.js';
+import { Quipper } from './ui/quips.js';
 
 const FIXED_DT = 1 / 60;
 const MAX_STEPS = 5;
 const STORAGE_KEY = 'ace.malinois.progress.v1';
+
+/**
+ * Run seed. `?seed=123` replays the same endless meadows (PLAN.md §10.4); the
+ * authored levels ignore it, so the campaign stays canonical.
+ */
+const SEED = readSeed();
+
+function readSeed() {
+  const raw = new URLSearchParams(location.search).get('seed');
+  const n = raw === null ? NaN : Number(raw);
+  return Number.isFinite(n) ? Math.floor(n) : 1337;
+}
 
 const state = {
   screen: 'title', // title | levels | playing | paused | won | lost
@@ -21,6 +34,9 @@ const state = {
   assist: false,
   hinted: false,
   timeLimit: 0,
+  idleTime: 0,
+  ambientTimer: 0,
+  quipUntil: 0,
 };
 
 const canvas = document.getElementById('game');
@@ -28,9 +44,10 @@ const renderer = new Renderer(canvas);
 const input = new Input(canvas, renderer.cam);
 const hud = new HUD();
 const audio = new Audio();
+const quipper = new Quipper();
 
 let game = null;
-let progress = loadProgress();
+const progress = loadProgress();
 let accumulator = 0;
 let lastFrame = performance.now();
 
@@ -56,9 +73,12 @@ function saveProgress() {
 }
 
 function startLevel(index, autostart = true) {
-  state.levelIndex = Math.max(0, Math.min(LEVELS.length - 1, index));
-  game = new Game(state.levelIndex, { seed: 1337 + state.levelIndex * 101 });
+  state.levelIndex = Math.max(0, index);
+  game = new Game(state.levelIndex, { seed: SEED + state.levelIndex * 101 });
   state.timeLimit = game.level.time;
+  state.idleTime = 0;
+  state.ambientTimer = 0;
+  state.quipUntil = 0;
   input.clearTarget();
   input.target = null;
   if (autostart) {
@@ -89,25 +109,38 @@ function setScreen(name) {
   }
 }
 
+/** Simple action dispatch: everything that is not `play-*` or `pause`. */
+const ACTIONS = {
+  levels: () => setScreen('levels'),
+  title: () => setScreen('title'),
+  bark: () => input.requestBark(),
+  metrics: () => {
+    state.showMetrics = !state.showMetrics;
+  },
+  resume: () => resume(),
+  replay: () => startLevel(state.levelIndex),
+  next: () => startLevel(state.levelIndex + 1),
+};
+
 function onAction(action) {
   audio.unlock();
   audio.click();
-  if (action === 'levels') return setScreen('levels');
-  if (action === 'title') return setScreen('title');
-  if (action === 'bark') return input.requestBark();
-  if (action === 'metrics') {
-    state.showMetrics = !state.showMetrics;
+  if (action.startsWith('play-')) {
+    startLevel(Number(action.slice(5)));
     return;
   }
   if (action === 'pause') {
-    if (state.screen === 'playing') return setScreen('paused');
-    if (state.screen === 'paused') return resume();
+    togglePause();
     return;
   }
-  if (action === 'resume') return resume();
-  if (action === 'replay') return startLevel(state.levelIndex);
-  if (action === 'next') return startLevel(Math.min(LEVELS.length - 1, state.levelIndex + 1));
-  if (action.startsWith('play-')) return startLevel(Number(action.slice(5)));
+  const handler = ACTIONS[action];
+  if (handler) handler();
+}
+
+/** Pause is stateful: it toggles between playing and paused. */
+function togglePause() {
+  if (state.screen === 'playing') setScreen('paused');
+  else if (state.screen === 'paused') resume();
 }
 
 function resume() {
@@ -126,11 +159,12 @@ function onWin() {
   if (!prev || elapsed < prev.time) {
     progress.best[game.level.id] = { time: elapsed, frac };
   }
-  progress.unlocked = Math.max(progress.unlocked, Math.min(LEVELS.length - 1, state.levelIndex + 1));
+  progress.unlocked = Math.max(progress.unlocked, state.levelIndex + 1);
   saveProgress();
   state.screen = 'won';
   hud.setHint('');
-  hud.showWin(snap, state.levelIndex >= LEVELS.length - 1, progress.best[game.level.id]);
+  // endless play: there is always a next meadow, so the win screen never "ends"
+  hud.showWin(snap, false, progress.best[game.level.id]);
 }
 
 function onLose() {
@@ -168,64 +202,113 @@ document.getElementById('bark-btn').addEventListener('pointerdown', (e) => {
 canvas.addEventListener('pointerdown', () => audio.unlock());
 
 // ------------------------------------------------------------------ main loop
-function frame(now) {
-  const dtRaw = Math.min(0.1, (now - lastFrame) / 1000);
-  lastFrame = now;
-
-  // one-shot UI actions from the keyboard
+/** One-shot UI actions queued by the keyboard (r/p/m/h). */
+function applyKeyActions() {
   for (const a of input.takeActions()) {
     if (a === 'restart' && game) startLevel(state.levelIndex);
     else if (a === 'pause') onAction('pause');
     else if (a === 'metrics') state.showMetrics = !state.showMetrics;
     else if (a === 'assist') state.assist = !state.assist;
   }
+}
 
+/**
+ * Run the fixed-step simulation up to `maxSteps` steps. The playing screen runs
+ * the full step count with the player's input; menus keep the field alive with
+ * a couple of steps so the attract mode never freezes.
+ */
+function advanceSimulation(dtRaw) {
+  const playing = state.screen === 'playing';
+  const maxSteps = playing ? MAX_STEPS : state.screen === 'title' || state.screen === 'levels' ? 2 : 0;
+  if (maxSteps === 0) return;
+  accumulator += dtRaw;
+  let steps = 0;
+  while (accumulator >= FIXED_DT && steps < maxSteps) {
+    game.update(FIXED_DT, stepInput(playing));
+    accumulator -= FIXED_DT;
+    steps++;
+  }
+  if (steps >= maxSteps) accumulator = 0;
+}
+
+/** Input for one fixed step: the player's sample, or the autopilot in assist mode. */
+function stepInput(playing) {
+  if (!playing) return {};
+  return state.assist ? computeAutoInput(game) : input.sample();
+}
+
+/** Turn simulation events into sound, particles and screen transitions. */
+function handleEvents() {
+  if (game.dog.speed > 130 && game.dog.dustTimer > 0.055) renderer.spawnDust(game.dog.x, game.dog.y);
+  for (const ev of game.events) {
+    if (ev.type === 'bark') {
+      audio.bark();
+      renderer.onBark(game.dog, ev.x, ev.y, game.params.fearRadius * game.params.barkRadiusMul);
+      maybeQuip('bark', performance.now(), 3200);
+    } else if (ev.type === 'won') onWin();
+    else if (ev.type === 'lost') onLose();
+  }
+  game.events.length = 0;
+}
+
+/** Push the snapshot into the HUD while playing. */
+function updateHud(dtRaw) {
+  if (state.screen !== 'playing') return;
+  const snap = game.snapshot();
+  snap.timeLimit = state.timeLimit;
+  hud.update(snap, game.params);
+  const now = performance.now();
+  tickQuips(dtRaw, now, snap);
+}
+
+/**
+ * The hint line's idle channel: a quip when the player dawdles, when the flock
+ * dawdles, or just to show off the wildlife. `quipUntil` owns the line while a
+ * quip is visible, so the level hint and the quips never fight over it.
+ */
+function tickQuips(dtRaw, now, snap) {
+  if (state.quipUntil > now) return;
+  if (state.quipUntil) {
+    state.quipUntil = 0;
+    hud.setHint('');
+  }
+  if (!state.hinted && game.time > 6) {
+    state.hinted = true;
+    hud.setHint('');
+  }
+  state.idleTime = game.dog.speed < 20 ? state.idleTime + dtRaw : 0;
+  state.ambientTimer += dtRaw;
+  if (state.idleTime > 9) {
+    state.idleTime = 0;
+    if (maybeQuip('idle', now)) return;
+  }
+  if (state.ambientTimer > 22) {
+    state.ambientTimer = 0;
+    if (maybeQuip('ambient', now)) return;
+  }
+  if (snap.inPen > 0 && snap.inPen < snap.required) maybeQuip('progress', now);
+}
+
+/** Show a quip on the hint line if its kind is off cooldown. */
+function maybeQuip(kind, now, ttl = 4200) {
+  const line = quipper.next(kind, now);
+  if (!line) return false;
+  hud.setHint(line);
+  state.quipUntil = now + ttl;
+  return true;
+}
+
+function frame(now) {
+  const dtRaw = Math.min(0.1, (now - lastFrame) / 1000);
+  lastFrame = now;
+
+  applyKeyActions();
   if (game) {
-    if (state.screen === 'playing') {
-      accumulator += dtRaw;
-      let steps = 0;
-      while (accumulator >= FIXED_DT && steps < MAX_STEPS) {
-        const simInput = state.assist ? computeAutoInput(game) : input.sample();
-        game.update(FIXED_DT, simInput);
-        accumulator -= FIXED_DT;
-        steps++;
-      }
-      if (steps === MAX_STEPS) accumulator = 0;
-    } else if (state.screen === 'title' || state.screen === 'levels') {
-      // keep the field alive behind the menu
-      accumulator += dtRaw;
-      let steps = 0;
-      while (accumulator >= FIXED_DT && steps < 2) {
-        game.update(FIXED_DT, {});
-        accumulator -= FIXED_DT;
-        steps++;
-      }
-      if (steps >= 2) accumulator = 0;
-    }
-
-    // visual hooks driven by simulation events
-    if (game.dog.speed > 130 && game.dog.dustTimer > 0.055) renderer.spawnDust(game.dog.x, game.dog.y);
-    for (const ev of game.events) {
-      if (ev.type === 'bark') {
-        audio.bark();
-        renderer.spawnBark(ev.x, ev.y, game.params.fearRadius * game.params.barkRadiusMul);
-      } else if (ev.type === 'won') onWin();
-      else if (ev.type === 'lost') onLose();
-    }
-    game.events.length = 0;
-
-    if (state.screen === 'playing') {
-      const snap = game.snapshot();
-      snap.timeLimit = state.timeLimit;
-      hud.update(snap, game.params);
-      if (!state.hinted && game.time > 6) {
-        state.hinted = true;
-        hud.setHint('');
-      }
-    }
+    advanceSimulation(dtRaw);
+    handleEvents();
+    updateHud(dtRaw);
   }
 
-  // render
   const hint = state.assist && game ? computeDrivePoint(game.world, game.sheep, game.params) : null;
   renderer.showAssist = state.assist;
   if (game) {
@@ -280,6 +363,8 @@ async function boot() {
     setScreen,
     snapshot: () => (game ? game.snapshot() : null),
     bark: () => input.requestBark(),
+    forceQuip: (kind) => maybeQuip(kind, performance.now()),
+    seed: SEED,
     tapAt: (sx, sy) => {
       input.setTargetFromScreen(sx, sy);
     },
@@ -293,7 +378,7 @@ async function boot() {
 }
 
 boot().catch((err) => {
-  console.error(err);
+  if (typeof reportError === 'function') reportError(err);
   const text = document.getElementById('loading-text');
   if (text) text.textContent = `error: ${err.message}`;
 });

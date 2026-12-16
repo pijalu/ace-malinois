@@ -37,32 +37,36 @@ export function tryBark(dog) {
   return true;
 }
 
+/**
+ * Velocity the dog wants right now: keyboard/touch direction wins over the
+ * pointer target, and the pointer target eases in over `dogArrive` units so the
+ * dog does not overshoot on a tap.
+ */
+function desiredVelocity(dog, params, input) {
+  const maxSpeed = params.speedDog;
+  const dir = input.dir || dog.dir;
+  const target = input.target !== undefined ? input.target : dog.target;
+  if (dir && (dir.x !== 0 || dir.y !== 0)) {
+    const m = Math.hypot(dir.x, dir.y) || 1;
+    return { x: (dir.x / m) * maxSpeed, y: (dir.y / m) * maxSpeed };
+  }
+  if (!target) return { x: 0, y: 0 };
+  const dx = target.x - dog.x;
+  const dy = target.y - dog.y;
+  const d = Math.hypot(dx, dy);
+  if (d <= 4) return { x: 0, y: 0 };
+  const arrive = clamp(d / params.dogArrive, 0.25, 1);
+  return { x: (dx / d) * maxSpeed * arrive, y: (dy / d) * maxSpeed * arrive };
+}
+
 export function stepDog(dog, world, params, dt, input = {}) {
   // One-frame event flag: reset first so it stays readable by the caller.
   dog.barkJustFired = false;
   if (input.bark) tryBark(dog);
 
   // Resolve the desired velocity.
-  let desiredX = 0;
-  let desiredY = 0;
   const maxSpeed = params.speedDog;
-  const dir = input.dir || dog.dir;
-  const target = input.target !== undefined ? input.target : dog.target;
-
-  if (dir && (dir.x !== 0 || dir.y !== 0)) {
-    const m = Math.hypot(dir.x, dir.y) || 1;
-    desiredX = (dir.x / m) * maxSpeed;
-    desiredY = (dir.y / m) * maxSpeed;
-  } else if (target) {
-    const dx = target.x - dog.x;
-    const dy = target.y - dog.y;
-    const d = Math.hypot(dx, dy);
-    if (d > 4) {
-      const arrive = clamp(d / params.dogArrive, 0.25, 1);
-      desiredX = (dx / d) * maxSpeed * arrive;
-      desiredY = (dy / d) * maxSpeed * arrive;
-    }
-  }
+  const { x: desiredX, y: desiredY } = desiredVelocity(dog, params, input);
 
   // Exponential velocity smoothing (responsive but not instant).
   const k = 1 - Math.exp(-params.dogResponse * dt);

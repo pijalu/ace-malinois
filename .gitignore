@@ -9,5 +9,7 @@ __pycache__/
 
 # raw generated art (inputs to tools/process_sprites.py; regenerate with generate_image)
 assets/raw/
+# dependencies (dev only: eslint + globals; install with `npm ci`)
+node_modules/
 # build output
 _site/

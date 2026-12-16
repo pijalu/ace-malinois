@@ -110,11 +110,11 @@ export class Input {
         this.barkQueued = true;
         return;
       }
-      if (k === 'r') return this.actions.push('restart');
-      if (k === 'p' || k === 'escape') return this.actions.push('pause');
-      if (k === 'm') return this.actions.push('metrics');
-      if (k === 'h') return this.actions.push('assist');
-      this.keys.add(k);
+      if (k === 'r') this.actions.push('restart');
+      else if (k === 'p' || k === 'escape') this.actions.push('pause');
+      else if (k === 'm') this.actions.push('metrics');
+      else if (k === 'h') this.actions.push('assist');
+      else this.keys.add(k);
     } else {
       this.keys.delete(k);
     }

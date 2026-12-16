@@ -223,27 +223,47 @@ def main() -> int:
     os.makedirs(OUT, exist_ok=True)
     print("processing sprites ->", OUT)
 
-    frames = 6
-    save_strip("dog_front_sheet.png", "dog_front.png", 192, frames=frames)
-    save_strip("dog_back_sheet.png", "dog_back.png", 192, frames=frames)
-    save_strip("dog_side_sheet.png", "dog_side.png", 192, frames=frames)
+    # Character strips: (raw sheet, out name, cell height, frames, tint).
+    # Views: side (profile facing right), fq (front three-quarter), front
+    # (head-on), bq (back three-quarter), back (from behind). The renderer
+    # mirrors side/fq/bq for the four leftward headings.
+    dog_views = ("side", "fq", "front", "bq", "back")
+    for view in dog_views:
+        save_strip(f"dog_run_{view}_sheet.png", f"dog_run_{view}.png", 192, frames=6)
+    for view in ("side", "fq", "front"):
+        save_strip(f"dog_sit_{view}_sheet.png", f"dog_sit_{view}.png", 192, frames=4)
+    for pose in ("look", "lie", "sleep", "scratch", "sniff"):
+        save_strip(f"dog_{pose}_side_sheet.png", f"dog_{pose}_side.png", 192, frames=4)
+    save_strip("dog_bark_side_sheet.png", "dog_bark_side.png", 192, frames=3)
 
     # sheep: cream is the base coat; grey and toffee-brown are graded copies of
-    # the same 6-frame strips, so all coats share one geometry and animation.
+    # the same strips, so all coats share one geometry and animation.
     coats = {
         "": None,
         "_grey": (0.756, 0.752, 0.855),
         "_brown": (0.96, 0.88, 0.78),
     }
-    for suffix, mul in coats.items():
-        for view in ("front", "back", "side"):
-            save_strip(
-                f"sheep_{view}_sheet.png",
-                f"sheep{suffix}_{view}.png",
-                128,
-                frames=frames,
-                tint=mul,
-            )
+    sheep_sheets = {
+        "run": (6, ("side", "fq", "front", "bq", "back")),
+        "graze": (4, ("side", "fq")),
+        "look": (4, ("side",)),
+        "lie": (4, ("side",)),
+    }
+    for pose, (frames, views) in sheep_sheets.items():
+        for view in views:
+            for suffix, mul in coats.items():
+                save_strip(
+                    f"sheep_{pose}_{view}_sheet.png",
+                    f"sheep{suffix}_{pose}_{view}.png",
+                    128,
+                    frames=frames,
+                    tint=mul,
+                )
+
+    # ambient critters (4-frame loops, no coat variants)
+    save_strip("bird_fly_sheet.png", "bird_fly.png", 56, frames=4)
+    save_strip("mouse_run_sheet.png", "mouse_run.png", 40, frames=4)
+    save_strip("butterfly_fly_sheet.png", "butterfly_fly.png", 40, frames=4)
 
     # props: three rock silhouettes + a bush
     save_prop("rock_upright.png", "rock.png", 192)
