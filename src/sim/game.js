@@ -39,6 +39,10 @@ export class Game {
     for (const c of level.clusters) {
       spawnCluster(this.sheep, c, this.rng, this.world);
     }
+    // Spawn order, not the global render id, keeps rest slots deterministic.
+    this.sheep.forEach((s, slot) => {
+      s.penSlot = slot;
+    });
     this.dog = createDog(level.dogStart.x, level.dogStart.y);
     this.dog.cooldownMax = this.params.barkCooldown;
 

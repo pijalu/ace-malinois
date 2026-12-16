@@ -111,17 +111,30 @@ def slice_frames(a: np.ndarray, want: int) -> list[np.ndarray]:
     return [a[:, x0:x1] for x0, x1 in runs]
 
 
-def normalise_strip(frames: list[np.ndarray], cell_h: int, pad_frac: float = 0.04) -> Image.Image:
-    """Pack frames into a uniform horizontal strip, feet on a shared baseline."""
+def normalise_strip(
+    frames: list[np.ndarray], cell_h: int, pad_frac: float = 0.04, preserve_offsets: bool = False
+) -> Image.Image:
+    """Pack uniform cells, preserving drawn airborne offsets for locomotion.
+
+    Idle drawings use a shared foot baseline. Run drawings instead share the
+    source sheet's vertical extent: bottom-aligning each airborne pose moves its
+    whole torso down and caused a measured head bounce of up to 48px.
+    """
+    boxes = [alpha_bbox(f) for f in frames]
     crops = [crop_alpha(f) for f in frames]
     cell_w = max(c.shape[1] for c in crops)
     cell_h_src = max(c.shape[0] for c in crops)
+    if preserve_offsets:
+        top = min(b[1] for b in boxes)
+        bottom = max(b[3] for b in boxes)
+        crops = [f[top:bottom, b[0]:b[2]] for f, b in zip(frames, boxes)]
+        cell_h_src = bottom - top
     pad = max(2, int(round(max(cell_w, cell_h_src) * pad_frac)))
     cw, ch = cell_w + pad * 2, cell_h_src + pad * 2
     strip = np.zeros((ch, cw * len(crops), 4), dtype=np.uint8)
     for i, c in enumerate(crops):
         h, w = c.shape[:2]
-        oy = ch - pad - h                 # bottom-aligned: the feet stay on the floor line
+        oy = pad if preserve_offsets else ch - pad - h
         ox = i * cw + (cw - w) // 2       # centred horizontally in its cell
         strip[oy:oy + h, ox:ox + w] = c
     im = Image.fromarray(strip, "RGBA")
@@ -142,7 +155,10 @@ def tint_frames(a: np.ndarray, mul) -> np.ndarray:
     return out
 
 
-def save_strip(sheet: str, out_name: str, cell_h: int, key: bool = True, frames: int = 6, tint=None) -> None:
+def save_strip(
+    sheet: str, out_name: str, cell_h: int, key: bool = True, frames: int = 6, tint=None,
+    preserve_offsets: bool = False,
+) -> None:
     a = load_rgba(sheet)
     if key:
         a = key_magenta(a)
@@ -151,7 +167,7 @@ def save_strip(sheet: str, out_name: str, cell_h: int, key: bool = True, frames:
     parts = slice_frames(a, frames)
     if len(parts) != frames:
         raise SystemExit(f"{sheet}: expected {frames} frames, sliced {len(parts)}")
-    im = normalise_strip(parts, cell_h)
+    im = normalise_strip(parts, cell_h, preserve_offsets=preserve_offsets)
     im.save(os.path.join(OUT, out_name))
     print(f"  wrote {out_name} {im.width}x{im.height} ({frames} frames of {im.width // frames}px)")
 
@@ -229,7 +245,9 @@ def main() -> int:
     # mirrors side/fq/bq for the four leftward headings.
     dog_views = ("side", "fq", "front", "bq", "back")
     for view in dog_views:
-        save_strip(f"dog_run_{view}_sheet.png", f"dog_run_{view}.png", 192, frames=6)
+        save_strip(
+            f"dog_run_{view}_sheet.png", f"dog_run_{view}.png", 192, frames=6, preserve_offsets=True
+        )
     for view in ("side", "fq", "front"):
         save_strip(f"dog_sit_{view}_sheet.png", f"dog_sit_{view}.png", 192, frames=4)
     for pose in ("stand", "look", "lie", "sleep", "scratch", "sniff"):

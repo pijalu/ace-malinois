@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ASSETS } from '../src/render/sprites.js';
+import { SOUND_PATHS } from '../src/ui/audio.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = path.resolve(ROOT, process.argv[2] || '_site');
@@ -45,6 +46,7 @@ fs.mkdirSync(OUT, { recursive: true });
 
 for (const rel of FILES) copyFile(rel);
 for (const rel of DIRS) copyDir(rel);
+for (const rel of Object.values(SOUND_PATHS)) copyFile(rel);
 
 /** Manifest paths are URL-style ('assets/sprites/x.png'); make them OS paths. */
 function normalize(rel) {
@@ -53,7 +55,13 @@ function normalize(rel) {
 
 // index.html, the stylesheet, the entry module and every sprite the manifest
 // names must be in the artifact.
-const required = ['index.html', 'css/style.css', 'src/main.js', ...Object.values(ASSETS).map(normalize)];
+const required = [
+  'index.html',
+  'css/style.css',
+  'src/main.js',
+  ...Object.values(ASSETS).map(normalize),
+  ...Object.values(SOUND_PATHS).map(normalize),
+];
 const missing = required.filter((rel) => !fs.existsSync(path.join(OUT, rel)));
 if (missing.length) {
   console.error(`build-site: missing from artifact: ${missing.join(', ')}`);

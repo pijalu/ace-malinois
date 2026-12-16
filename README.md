@@ -25,14 +25,17 @@ Add `?seed=1234` to the URL to replay the same endless meadows.
 | R | Restart the level |
 | H | Autopilot assist (shows the drive point) |
 | M | Flock metrics overlay |
+| Speaker button | Mute/unmute all audio; remembered across visits |
 
 ## What is on the field
 
 - **The Malinois** walks, runs, sits, looks around, sniffs, lies down, sleeps
   (twitching a paw), scratches itself and barks — it decides on its own when
   nothing is asked of it, and reacts to the player.
-- **The sheep** run, graze, look up from the grass and lie down; they get up when
-  the dog comes close and scatter when it barks.
+- **The sheep** run, graze, look up from the grass and lie down only when stationary;
+  free sheep get up when the dog comes close, while penned sheep settle and rest.
+- **Field audio**: forest ambience, moving-flock and grass-step loops, individual baas
+  and a real bark, all normalized and controlled by the speaker button.
 - **Ambient life**: bird flocks cross overhead and flush on a bark, mice scurry
   and dive for cover, butterflies fly in, roam and leave the meadow naturally.
 - **Jokes**: a quip now and then under the HUD, on its own cooldown.
@@ -54,6 +57,8 @@ Add `?seed=1234` to the URL to replay the same endless meadows.
   `tools/process_sprites.py` (chroma key, frame slicing, coat grading) →
   6-frame locomotion / 4-frame idle strips in `assets/sprites/`, driven by the
   manifest in `src/render/sheets.js`.
+- Audio pipeline: supplied recordings (kept local) → `tools/process_sounds.py`
+  (two-pass loudness normalization with ffmpeg) → small MP3s in `assets/sounds/`.
 
 ## Local development
 
@@ -67,14 +72,15 @@ npm run check               # lint + both test suites
 
 ```sh
 npm run lint                 # ESLint: layer boundaries, size caps, correctness
-node tests/sim.test.mjs      # 23 headless simulation/behaviour checks
-node tests/render.test.mjs   # 22 real browser checks (needs the agent-browser CLI)
+node tests/sim.test.mjs      # 27 headless simulation/behaviour checks
+node tests/render.test.mjs   # 26 real browser checks (needs the agent-browser CLI)
 ```
 
 The browser suite drives the page in Chrome via `agent-browser`, asserts the
-asset manifest and frame counts, pointer/keyboard steering, bark, the 8-sector
-view table, pose repertoire, ambient life, endless generation, tile seams and
-the mobile layout, and writes screenshots to `screenshots/`.
+asset manifest and frame counts, pointer/keyboard steering, recorded bark and mute,
+movement-driven audio loops, the 8-sector view table, gait geometry, pose repertoire,
+pen resting, mud splashes, endless generation, tile seams and the mobile layout, and
+writes screenshots to `screenshots/`.
 
 Working rules (architecture boundaries, size caps, art pipeline, PR workflow) are
 in [AGENTS.md](AGENTS.md).

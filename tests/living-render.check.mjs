@@ -49,16 +49,20 @@ async function checkDogPoses(test, js) {
     const invisible = samples.filter((s) => s.invisible);
     assert.deepEqual(invisible, [], `invisible dog samples: ${JSON.stringify(invisible)}`);
     for (const s of samples) {
-      const expected = s.pose === 'sleep' ? 56 : 88;
+      const expected = { sit: 70, lie: 66, scratch: 70, sniff: 80, sleep: 56 }[s.pose] || 88;
       assert(Math.abs(s.cellHeight - expected) < 0.01,
         `${s.pose}/${s.sector} cell height ${s.cellHeight.toFixed(1)}, expected ${expected}`);
     }
-    const sideProfiles = samples.filter((s) => s.pose !== 'sleep' && (s.sector === 0 || s.sector === 4));
+    const sideProfiles = samples.filter((s) => ['run', 'stand', 'look', 'bark'].includes(s.pose)
+      && (s.sector === 0 || s.sector === 4));
     for (const s of sideProfiles) {
       assert(s.height >= 65 && s.height <= 95,
         `${s.pose}/${s.sector} visible height ${s.height.toFixed(1)} is outside the common actor scale`);
     }
     const run = samples.find((s) => s.pose === 'run' && s.sector === 0);
+    const lie = samples.find((s) => s.pose === 'lie' && s.sector === 0);
+    assert(lie.height < run.height * 0.85,
+      `alert lying dog is too tall (${lie.height.toFixed(1)} vs run ${run.height.toFixed(1)})`);
     const sleep = samples.find((s) => s.pose === 'sleep' && s.sector === 0);
     assert(sleep.height < run.height * 0.7,
       `sleeping dog is too tall (${sleep.height.toFixed(1)} vs run ${run.height.toFixed(1)})`);
@@ -118,6 +122,38 @@ async function checkAnimationCadence(test, js) {
   });
 }
 
+async function checkGaitStability(test, js) {
+  await test('dog gait keeps a steady head line and preserves airborne paw poses', async () => {
+    const views = await js(`const A = window.__ace.renderer.assets;
+      const out = {};
+      for (const view of ['side', 'fq', 'front', 'bq', 'back']) {
+        const img = A['dog_run_' + view];
+        const fw = img.width / 6;
+        const c = document.createElement('canvas');
+        c.width = fw; c.height = img.height;
+        const x = c.getContext('2d');
+        const tops = [], feet = [];
+        for (let frame = 0; frame < 6; frame++) {
+          x.clearRect(0, 0, fw, img.height);
+          x.drawImage(img, frame * fw, 0, fw, img.height, 0, 0, fw, img.height);
+          const d = x.getImageData(0, 0, fw, img.height).data;
+          let top = img.height, foot = -1;
+          for (let yy = 0; yy < img.height; yy++) for (let xx = 0; xx < fw; xx++) {
+            if (d[(yy * fw + xx) * 4 + 3] > 12) { top = Math.min(top, yy); foot = Math.max(foot, yy); }
+          }
+          tops.push(top); feet.push(foot);
+        }
+        out[view] = { headRange: Math.max(...tops) - Math.min(...tops),
+          pawRange: Math.max(...feet) - Math.min(...feet) };
+      }
+      return out;`);
+    for (const [view, r] of Object.entries(views)) {
+      assert(r.headRange <= 10, `${view} head bounces ${r.headRange}px from flattened airborne frames`);
+      assert(r.pawRange >= 8, `${view} airborne paws were flattened onto the ground (${r.pawRange}px)`);
+    }
+  });
+}
+
 async function checkButterflyLifecycle(test, js) {
   await test('butterflies enter, roam, exit and respawn without visible jumps', async () => {
     const r = await js(`const { Ambient } = await import('/src/render/ambient.js');
@@ -157,5 +193,6 @@ async function checkButterflyLifecycle(test, js) {
 export async function runLivingRenderChecks({ test, js }) {
   await checkDogPoses(test, js);
   await checkAnimationCadence(test, js);
+  await checkGaitStability(test, js);
   await checkButterflyLifecycle(test, js);
 }

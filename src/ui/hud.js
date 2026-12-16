@@ -18,6 +18,7 @@ export class HUD {
       barkFill: document.getElementById('bark-fill'),
       overlay: document.getElementById('overlay'),
       metricsBtn: document.getElementById('metrics-btn'),
+      soundBtn: document.getElementById('sound-btn'),
       topbar: document.getElementById('hud-top'),
     };
     this.overlayKind = null;
@@ -39,6 +40,13 @@ export class HUD {
     this.el.barkBtn.classList.toggle('ready', ready >= 1);
     this.el.barkBtn.classList.toggle('boosting', snap.barkBoost > 0.05);
     void params;
+  }
+
+  setSoundEnabled(enabled) {
+    this.el.soundBtn.textContent = enabled ? '🔊' : '🔇';
+    this.el.soundBtn.setAttribute('aria-label', enabled ? 'Mute sound' : 'Enable sound');
+    this.el.soundBtn.setAttribute('aria-pressed', String(!enabled));
+    this.el.soundBtn.title = enabled ? 'Mute sound' : 'Enable sound';
   }
 
   setHint(text) {

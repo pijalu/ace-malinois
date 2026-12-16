@@ -62,8 +62,10 @@ P(t) = |(1/N) Σ unit(v_i)|            polarization  (0..1)
    incompressibility — sheep cannot stack.
 4. **Terrain**: mud regions scale speed (viscosity); wind adds a constant + gust force.
 5. **Fences**: pen walls are hard barriers for sheep *and* dog, with a gate gap; penned
-   sheep are calmed (low noise, speed cap) and settle toward the pen centre (`wPen`);
-   penned sheep interact only with penned sheep and are immune to the dog.
+   sheep are immune to the dog and walk calmly toward separate rest slots. They stop in a
+   clear local spot after settling, never inside the gate-clearance lane, and arriving
+   sheep can wake/jostle a rester so the gateway cannot deadlock. Actual post-collision
+   translation (`moveSpeed`) drives pose selection, so lying art is stationary.
 6. **Always-on long-range attraction** (`wLong` beyond `longRange`): the flock
    re-consolidates after a scatter instead of drifting apart; suppressed by panic. When
    only one free sheep remains it is pulled directly to the gate.
@@ -144,7 +146,9 @@ screenshots/            validation screenshots
 | `pressure` | 0.55 | positional overlap resolution (incompressibility) |
 | `speedDog` / `dogResponse` / `dogArrive` | 238 / 11 / 46 | dog kinematics |
 | `rSheep` / `rDog` | 13 / 17 | collision radii |
-| `wPen` | 0.7 | pen-centre settling pull for penned sheep |
+| `penSpeed` / `penArrive` | 0.55 / 48 | calm pen-walk factor / arrival easing distance |
+| `penRestRadius` / `penSettleTime` | 4.5 / 4 s | rest capture / bounded settling time |
+| `penGateClearance` / `penSpacing` | 65 / 27 | open gate lane / pressure-safe slot spacing |
 | `holdTime` | 1.2 s | time the required count must stay in the pen |
 
 ## 5. Levels
@@ -184,8 +188,10 @@ against limits 90 / 150 / 180 / 280 / 200.
   in three views — front (moving toward the camera), back (moving away) and **side** (pure
   horizontal travel, profile facing right, mirrored for leftward). The pipeline slices a
   sheet into exactly 6 frames by alpha column clusters (and fails loudly if the count is
-  wrong), normalises all frames into one cell with the feet on a shared baseline, and
-  writes a uniform strip. The old 4-drawing sheets had large pose deltas between frames
+  wrong), normalises all frames into one cell with a shared ground baseline, and
+  writes a uniform strip. Idle poses share a foot baseline; run poses preserve the source
+  sheet's airborne vertical offsets (flattening them caused a measured 48px head bounce).
+  The old 4-drawing sheets had large pose deltas between frames
   (legs swinging across big angles) and the renderer snapped the phase back to frame 0
   whenever a sheep slowed — together with unstabilised view/mirror switching that was the
   flicker this replaces. Motion smoothness in the renderer:
@@ -326,9 +332,9 @@ As built (sheet inventory, see `src/render/sheets.js` for the enforced table):
   (side/fq/front, 4), `look`, `lie`, `sleep`, `scratch`, `sniff` (side, 4 each),
   `bark` (side, 3). Missing views fall back to the nearest drawn one
   (`resolveView`), so an idle dog seen from behind still shows its profile sheet
-  mirrored, never a blank. Pose heights preserve physical scale: the curled sleep
-  sheet uses a 56-unit cell against the usual 88, keeping its body length aligned
-  with the running silhouette instead of enlarging the whole sleeping dog.
+  mirrored, never a blank. `look` uses standing head/ear art rather than a duplicate sit.
+  Pose heights preserve physical scale: sit/scratch 70, alert lie 66, sniff 80 and curled
+  sleep 56 against the usual 88, avoiding giant idle silhouettes.
 * Sheep: `run` (side/fq/front/bq/back, 6), `graze` (side/fq, 4), `look` (side, 4),
   `lie` (side, 4) — each in three coats.
 
@@ -347,9 +353,11 @@ bark event ──0.32 s──▶ bark (overrides, then returns to the previous p
 Sheep transitions: `run` while speed > 31 u/s or panic > 0.12 — note that a calm
 flock still ambles at ≈23 u/s in the boids model, so the threshold sits above the
 amble; otherwise a per-sheep dwell drives `graze` (5-12 s, head down chewing) →
-`look` (2-4 s, head up) → `lie` (8-16 s, resting) → back to `graze`. A lying
-sheep gets up when the dog comes within 1.7 × fear radius (`disturbed()`), and a
-sheep that drifts faster than an amble cannot stay lying.
+`look` (2-4 s, head up) → `lie` (8-16 s, resting) → back to `graze`. A free lying
+sheep gets up when the dog comes within 1.7 × fear radius (`disturbed()`);
+penned sheep are not disturbed. Lying requires `moveSpeed <= 1 u/s`, including after
+collision pressure, and that constraint is applied before a transition as well as on the
+current pose. Penned sheep walk clear of the gate, then rest in their local space.
 
 ### 10.3 Ambient life and jokes
 
@@ -411,20 +419,21 @@ in `levels.js` serves authored levels 1-5 and generates everything past them.
 
 ### 10.6 Validation (v2 additions)
 
-Headless (`tests/sim.test.mjs`, 23 checks):
+Headless (`tests/sim.test.mjs`, 27 checks):
 
 * direction table: every 45° heading → (sheet, flip); mirror symmetry; the
   hysteresis band holds 60 wobbling samples at the sector edge and a real turn
   still switches.
 * life FSM: an undisturbed dog reaches `sit`, `look`, `lie`, `sleep`, `scratch`,
   `sniff`; moving cancels back to `run`; the bark event yields `bark` and returns
-  to the previous pose; sheep reach `graze`, `look`, `lie` at amble speed; panic
-  and sprinting drop them to `run`; `disturbed()` gets a lying sheep up.
+  to the previous pose; stationary sheep reach `graze`, `look`, `lie`; ambling,
+  panic and sprinting forbid lying; `disturbed()` gets a free lying sheep up. A full
+  flock clears the gate, avoids deep overlaps and remains stationary once rested.
 * generator: same seed → identical level; different seeds differ; indexes 5-16 all
   have a left-facing gate, flock on the left, obstacles inside the field, clear
   of the pen and of the 260-unit corridor; the autopilot wins three of them.
 
-Browser (`tests/render.test.mjs`, 19 checks):
+Browser (`tests/render.test.mjs`, 26 checks):
 
 * every pose/ambient sheet is in the manifest, loads, and slices into its
   declared frame count (alpha-column clusters counted in the page).
@@ -434,7 +443,20 @@ Browser (`tests/render.test.mjs`, 19 checks):
 * ambient critters exist and a bark flushes the birds.
 * a generated level (index 6) boots and renders; the quip channel reaches the hint
   line and clears itself afterwards.
+* gait: steady head line plus preserved airborne/contact poses in all five run views.
+* mud: dog viscosity plus visible ground marks and droplets; a full penned flock rests
+  without lying sprites translating (`06-mud.png`, `07-pen-rest.png`).
+* real recordings: forest/flock/footstep loops, random baa, bark, persisted mute.
 * screenshots: desktop gameplay, pen, mobile, `05-endless.png`.
+
+### 10.6b Sound pipeline
+
+Supplied recordings are normalized by `tools/process_sounds.py` (two-pass -24 LUFS,
+-2 dBTP; the sub-400ms bark is peak-normalized) into small MP3s in `assets/sounds/`.
+Forest ambience, moving-flock and grass-step loops use `HTMLMediaElement.loop` with
+exponential gain easing; individual baas are randomized 6-14 seconds apart. Playback
+starts only after a user gesture. The HUD speaker button pauses every recording and
+persists mute under `ace.malinois.muted.v1`; win/lose/click synth cues remain.
 
 ### 10.7 Execution order (todos)
 

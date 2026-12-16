@@ -62,11 +62,14 @@ export class ActorArt {
     const pose = this.poseOf(entity, kind, o.dt, o.speed, o.panic || 0);
 
     stepDirection(st.dir, entity.h, VIEW_MARGIN);
-    const view = resolveView(kind, pose, st.dir.view);
-    const img = o.assets[sheetKey(kind, pose, view, o.coat || '')];
-    const frames = cfg.frames[pose] || cfg.frames.run;
-    const fps = cfg.fps[pose] || cfg.fps.run;
-    const height = cfg.heights?.[pose] || cfg.height;
+    // Sheep have no separate stand sheet: looking up is stationary art, unlike
+    // the old fallback which played the run strip while the sheep stood still.
+    const artPose = kind === 'sheep' && pose === 'stand' ? 'look' : pose;
+    const view = resolveView(kind, artPose, st.dir.view);
+    const img = o.assets[sheetKey(kind, artPose, view, o.coat || '')];
+    const frames = cfg.frames[artPose] || cfg.frames.run;
+    const fps = cfg.fps[artPose] || cfg.fps.run;
+    const height = cfg.heights?.[artPose] || cfg.height;
 
     // The gait rate is eased so a speed dip does not jump the cycle; idle poses
     // play at their own fixed rate. The cycle stays continuous across pose

@@ -18,9 +18,10 @@ import { createWorld, inPen, penCentre } from '../src/sim/world.js';
 import { makeParams } from '../src/sim/params.js';
 import { createSheep } from '../src/sim/sheep.js';
 import { stepFlock } from '../src/sim/flock.js';
-import { createDog } from '../src/sim/dog.js';
+import { createDog, stepDog } from '../src/sim/dog.js';
 import { Grid } from '../src/sim/spatial.js';
 import { ASSETS } from '../src/render/sprites.js';
+import { SOUND_PATHS } from '../src/ui/audio.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DT = 1 / 60;
@@ -415,11 +416,59 @@ test('flow: required fraction is enforced (level 2 needs 90%, not 100%)', () => 
   assert.equal(g.required, 22);
 });
 
+test('pen: sheep clear the gate, reach separate rest spots and stop moving', () => {
+  const g = new Game(0, { seed: 12 });
+  g.required = 999; // observe settling instead of stopping at the win transition
+  g.start();
+  const pen = g.world.pen;
+  const startX = pen.x + 24;
+  g.sheep.forEach((s, i) => {
+    s.x = startX + (i % 3) * 28;
+    s.y = pen.y + pen.h / 2 + (Math.floor(i / 3) - 2) * 24;
+    s.h = 0;
+    s.penned = true;
+  });
+  for (let i = 0; i < 60 * 40; i++) g.update(DT, {});
+  for (const s of g.sheep) {
+    assert.ok(s.x > startX + 35, `sheep ${s.id} stayed in the gateway at x=${s.x.toFixed(1)}`);
+    assert.ok(Math.hypot(s.vx, s.vy) < 0.01, `sheep ${s.id} never came to rest`);
+  }
+  for (let i = 0; i < g.sheep.length; i++) {
+    for (let j = i + 1; j < g.sheep.length; j++) {
+      const a = g.sheep[i];
+      const b = g.sheep[j];
+      assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= g.params.rSheep * 1.5,
+        `resting sheep ${a.id}/${b.id} overlap`);
+    }
+  }
+  const settled = g.sheep.map((s) => [s.x, s.y]);
+  for (let i = 0; i < 120; i++) g.update(DT, {});
+  g.sheep.forEach((s, i) => {
+    assert.deepEqual([s.x, s.y], settled[i], `resting sheep ${s.id} was pushed around`);
+  });
+});
+
+test('mud: viscosity slows the dog and exposes feedback state', () => {
+  const level = { ...LEVELS[2], obstacles: [], pen: { x: 1400, y: 50, w: 60, h: 60 } };
+  const world = createWorld(level);
+  const p = makeParams(level.params);
+  const muddy = createDog(760, 450);
+  const grassy = createDog(760, 450);
+  const grassWorld = { ...world, mud: [] };
+  // Measure while both dogs remain inside the pond's long axis.
+  for (let i = 0; i < 30; i++) {
+    stepDog(muddy, world, p, DT, { dir: { x: 1, y: 0 } });
+    stepDog(grassy, grassWorld, p, DT, { dir: { x: 1, y: 0 } });
+  }
+  assert.ok(muddy.speed < grassy.speed * 0.65, `mud speed ${muddy.speed} vs grass ${grassy.speed}`);
+  assert.ok(muddy.mudFactor < 1, 'dog has no mud state for splash feedback');
+});
+
 // ---------------------------------------------------------------- living world
 test('assets: every file the manifest names exists on disk', () => {
   // The Pages build is driven by this manifest, and the v1 sprite names going
   // stale is exactly what broke the deploy — so the manifest is checked here.
-  for (const [key, rel] of Object.entries(ASSETS)) {
+  for (const [key, rel] of Object.entries({ ...ASSETS, ...SOUND_PATHS })) {
     const file = path.join(ROOT, rel);
     assert.ok(fs.existsSync(file), `asset '${key}' is missing: ${rel}`);
   }
@@ -493,12 +542,11 @@ test('dog life: a bark interrupts the idle pose, then returns to it', () => {
   assert.equal(life.pose, before, 'the dog should return to what it was doing');
 });
 
-test('sheep life: idle flock grazes, looks up and lies down; panic drops it to run', () => {
+test('sheep life: a stationary flock grazes, looks up and lies down; panic drops it to run', () => {
   const life = new SheepLife(11);
   const seen = new Set();
   for (let i = 0; i < 60 * 180; i++) {
-    // a calm sheep still ambles at ~23 u/s in the flock model
-    life.update(1 / 60, 23, 0);
+    life.update(1 / 60, 0, 0);
     seen.add(life.pose);
   }
   for (const pose of ['graze', 'look', 'lie']) {
@@ -508,6 +556,15 @@ test('sheep life: idle flock grazes, looks up and lies down; panic drops it to r
   assert.equal(life.pose, 'run', 'a panicking sheep must run');
   life.update(1 / 60, 120, 0);
   assert.equal(life.pose, 'run', 'a sprinting sheep must run');
+});
+
+test('sheep life: lying art is forbidden while the sheep is moving', () => {
+  const life = new SheepLife(11);
+  life.setPose('lie');
+  life.update(DT, 23, 0);
+  assert.notEqual(life.pose, 'lie', 'a calm amble must not use lying art');
+  life.update(DT, 0, 0);
+  assert.ok(['graze', 'look', 'stand'].includes(life.pose), 'a stationary sheep may settle');
 });
 
 test('sheep life: a nearby dog gets a lying sheep back on its feet', () => {

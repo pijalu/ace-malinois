@@ -18,8 +18,8 @@ const MOVE_OFF = 9;
  */
 const SHEEP_MOVE_ON = 31;
 const SHEEP_MOVE_OFF = 26;
-/** Faster than an amble means it cannot be resting on the ground. */
-const SHEEP_REST_MAX = 26;
+/** Any visible translation stands a lying sheep up; calm ambling is ~23 u/s. */
+const SHEEP_REST_MAX = 1;
 /** Seconds of stillness before the run cycle is allowed to end. */
 const SETTLE = 0.22;
 
@@ -153,6 +153,10 @@ export class DogLife {
 
 // --------------------------------------------------------------------- sheep
 
+function canSheepLie(speed, panic) {
+  return speed <= SHEEP_REST_MAX && panic <= 0.12;
+}
+
 const SHEEP_DWELL = {
   stand: [1.0, 2.5],
   graze: [5.0, 12.0],
@@ -224,20 +228,21 @@ export class SheepLife {
       return this.pose;
     }
 
-    // a sheep moving faster than an amble cannot be lying on the ground
-    if (this.pose === 'lie' && speed > SHEEP_REST_MAX) {
+    const canLie = canSheepLie(speed, panic);
+    if (this.pose === 'lie' && !canLie) {
       this.setPose('stand');
       return this.pose;
     }
 
     this.timer += dt;
-    if (this.timer >= this.dwell) this.setPose(this.nextPose());
+    if (this.timer >= this.dwell) this.setPose(this.nextPose(canLie));
     return this.pose;
   }
 
-  /** Weighted pick from the transition table for the current pose. */
-  nextPose() {
-    return pick(this.rng, SHEEP_NEXT[this.pose] || SHEEP_NEXT.stand);
+  /** Weighted pick; filter lying out before the transition, not a frame later. */
+  nextPose(canLie) {
+    const table = SHEEP_NEXT[this.pose] || SHEEP_NEXT.stand;
+    return pick(this.rng, canLie ? table : table.filter(([pose]) => pose !== 'lie'));
   }
 
   setPose(pose) {

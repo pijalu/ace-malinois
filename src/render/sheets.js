@@ -29,8 +29,9 @@ export const ANIM = {
     frames: { run: 6, stand: 4, sit: 4, look: 4, lie: 4, sleep: 4, scratch: 4, sniff: 4, bark: 3 },
     fps: { run: 18, stand: 2.4, sit: 3.2, look: 3.2, lie: 2.4, sleep: 2.0, scratch: 7, sniff: 5, bark: 9 },
     height: 88,
-    // The curled sleep drawing needs a smaller cell to preserve body length.
-    heights: { sleep: 56 },
+    // Alert lying keeps its torso long but sits lower than a stand; sitting and
+    // scratching use the same physical shoulder scale, and curled sleep is lower.
+    heights: { sit: 70, lie: 66, scratch: 70, sniff: 80, sleep: 56 },
     ref: 235,
     bob: 3.2,
   },

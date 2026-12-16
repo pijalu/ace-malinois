@@ -13,6 +13,9 @@ import { Quipper } from './ui/quips.js';
 
 const FIXED_DT = 1 / 60;
 const MAX_STEPS = 5;
+const GROUND_EFFECT_FRAME = 0.055;
+const DUST_MIN_SPEED = 130;
+const MUD_MIN_SPEED = 20;
 const STORAGE_KEY = 'ace.malinois.progress.v1';
 
 /**
@@ -44,6 +47,7 @@ const renderer = new Renderer(canvas);
 const input = new Input(canvas, renderer.cam);
 const hud = new HUD();
 const audio = new Audio();
+hud.setSoundEnabled(audio.enabled);
 const quipper = new Quipper();
 
 let game = null;
@@ -124,6 +128,10 @@ const ACTIONS = {
 
 function onAction(action) {
   audio.unlock();
+  if (action === 'sound') {
+    hud.setSoundEnabled(audio.toggle());
+    return;
+  }
   audio.click();
   if (action.startsWith('play-')) {
     startLevel(Number(action.slice(5)));
@@ -237,9 +245,17 @@ function stepInput(playing) {
   return state.assist ? computeAutoInput(game) : input.sample();
 }
 
+/** Emit the effect for the surface under Ace, not dust on every terrain. */
+function handleGroundContact() {
+  const d = game.dog;
+  if (d.dustTimer <= GROUND_EFFECT_FRAME) return;
+  if (d.mudFactor < 1 && d.speed > MUD_MIN_SPEED) renderer.spawnMud(d.x, d.y);
+  else if (d.speed > DUST_MIN_SPEED) renderer.spawnDust(d.x, d.y);
+}
+
 /** Turn simulation events into sound, particles and screen transitions. */
 function handleEvents() {
-  if (game.dog.speed > 130 && game.dog.dustTimer > 0.055) renderer.spawnDust(game.dog.x, game.dog.y);
+  handleGroundContact();
   for (const ev of game.events) {
     if (ev.type === 'bark') {
       audio.bark();
@@ -307,6 +323,7 @@ function frame(now) {
     advanceSimulation(dtRaw);
     handleEvents();
     updateHud(dtRaw);
+    audio.update(game, dtRaw, state.screen);
   }
 
   const hint = state.assist && game ? computeDrivePoint(game.world, game.sheep, game.params) : null;
@@ -358,6 +375,7 @@ async function boot() {
     renderer,
     input,
     hud,
+    audio,
     levelIndex: () => state.levelIndex,
     startLevel,
     setScreen,
