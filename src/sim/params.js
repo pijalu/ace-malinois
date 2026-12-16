@@ -50,7 +50,12 @@ export const DEFAULTS = {
   dogArrive: 46, // arrival slowdown radius
 
   // --- pen settling ---
-  wPen: 0.7,
+  penSpeed: 0.55, // calm-amble factor while walking to a rest slot
+  penArrive: 48, // easing distance in world units; avoids overshooting a slot
+  penRestRadius: 4.5, // capture before neighbours' pressure can cause sliding
+  penSettleTime: 4, // stop near a clear spot instead of deadlocking behind resters
+  penGateClearance: 65, // five sheep radii; resters may never plug the gateway
+  penSpacing: 27, // just above the 26.65-unit pairwise pressure diameter
 
   // --- level rules ---
   holdTime: 1.2,

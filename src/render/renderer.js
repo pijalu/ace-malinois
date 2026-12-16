@@ -29,6 +29,9 @@ const PROP_SIZE = { rock: 92, tree: 138 };
 /** Cream is twice as likely as grey or toffee-brown. */
 const COAT_INDEX = [0, 0, 1, 2];
 
+/** Short, readable mud feedback: a fading contact mark plus two droplets. */
+const MUD_FEEDBACK = { splatLife: 1.15, dropLife: 0.55, drops: 2, spread: 46, lift: 18 };
+
 export class Renderer {
   constructor(canvas) {
     this.canvas = canvas;
@@ -115,6 +118,21 @@ export class Renderer {
     });
   }
 
+  spawnMud(x, y) {
+    this.particles.push({
+      type: 'mudSplat', x, y, t: 0, life: MUD_FEEDBACK.splatLife,
+      size: 0.8 + Math.random() * 0.5,
+    });
+    for (let i = 0; i < MUD_FEEDBACK.drops; i++) {
+      this.particles.push({
+        type: 'mud', x, y, t: 0, life: MUD_FEEDBACK.dropLife,
+        vx: (Math.random() - 0.5) * MUD_FEEDBACK.spread,
+        vy: (Math.random() - 0.5) * MUD_FEEDBACK.spread,
+        size: 0.7 + Math.random() * 0.7,
+      });
+    }
+  }
+
   spawnFleck(x, y) {
     this.particles.push({
       type: 'fleck',
@@ -132,7 +150,7 @@ export class Renderer {
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.t += dt;
-      if (p.type === 'fleck') {
+      if (p.type === 'fleck' || p.type === 'mud') {
         p.x += p.vx * dt;
         p.y += p.vy * dt;
       }
@@ -149,12 +167,13 @@ export class Renderer {
         const r = p.r0 + (p.r1 - p.r0) * (1 - (1 - k) * (1 - k));
         drawGroundRing(ctx, cam, { x: p.x, z: p.y, radius: r, stroke: '#ffe9a8', width: Math.max(2, 5 * (1 - k) * cam.zoom), alpha: 0.75 * (1 - k) });
         drawGroundRing(ctx, cam, { x: p.x, z: p.y, radius: r * 0.72, stroke: '#ffd166', width: Math.max(1, 3 * (1 - k) * cam.zoom), alpha: 0.45 * (1 - k) });
-      } else if (p.type === 'dust') {
+      } else if (p.type === 'dust' || p.type === 'mudSplat') {
+        const mud = p.type === 'mudSplat';
         const proj = cam.project(p.x, p.y);
-        const r = (10 + 26 * k) * p.size * proj.scale * 0.5;
+        const r = (mud ? 9 + 13 * k : 10 + 26 * k) * p.size * proj.scale * 0.5;
         ctx.save();
-        ctx.globalAlpha = 0.35 * (1 - k);
-        ctx.fillStyle = '#d8c9a8';
+        ctx.globalAlpha = (mud ? 0.55 : 0.35) * (1 - k);
+        ctx.fillStyle = mud ? '#302516' : '#d8c9a8';
         ctx.beginPath();
         ctx.ellipse(proj.sx, proj.sy, r, r * cam.pitch, 0, 0, TAU);
         ctx.fill();
@@ -167,15 +186,17 @@ export class Renderer {
     const ctx = this.ctx;
     const cam = this.cam;
     for (const p of this.particles) {
-      if (p.type !== 'fleck') continue;
+      if (p.type !== 'fleck' && p.type !== 'mud') continue;
+      const mud = p.type === 'mud';
       const k = p.t / p.life;
       const proj = cam.project(p.x, p.y);
-      const r = 4 * p.size * proj.scale * 0.5;
+      const r = (mud ? 3.4 : 4) * p.size * proj.scale * 0.5;
+      const lift = mud ? Math.sin(Math.PI * k) * MUD_FEEDBACK.lift : 10 + 26 * k;
       ctx.save();
       ctx.globalAlpha = 0.85 * (1 - k);
-      ctx.fillStyle = '#fff7e2';
+      ctx.fillStyle = mud ? '#4a321b' : '#fff7e2';
       ctx.beginPath();
-      ctx.arc(proj.sx, proj.sy - (10 + 26 * k) * proj.scale * 0.5, r, 0, TAU);
+      ctx.arc(proj.sx, proj.sy - lift * proj.scale * 0.5, r, 0, TAU);
       ctx.fill();
       ctx.restore();
     }
@@ -306,8 +327,8 @@ export class Renderer {
   drawSheep(s, game, dt) {
     const ctx = this.ctx;
     const cam = this.cam;
-    const speed = Math.hypot(s.vx, s.vy);
-    if (Math.hypot(game.dog.x - s.x, game.dog.y - s.y) < game.params.fearRadius * 1.7) {
+    const speed = s.moveSpeed;
+    if (!s.penned && Math.hypot(game.dog.x - s.x, game.dog.y - s.y) < game.params.fearRadius * 1.7) {
       this.actors.lifeOf(s, 'sheep').disturbed();
     }
     drawShadow(ctx, cam, s.x + 2, s.y + 4, 13, 0.13 + 0.07 * s.panic);

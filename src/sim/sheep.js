@@ -12,8 +12,14 @@ export function createSheep(x, y, rng, heading) {
     h: heading !== undefined ? heading : rng() * TAU, // heading angle (radians, 0 = +x)
     vx: 0,
     vy: 0,
+    moveSpeed: 0, // actual post-collision translation; lying art keys off this
+    lastX: x,
+    lastY: y,
     panic: 0, // 0..1 fear state (spreads to neighbours -> liquid waves)
     penned: false, // inside the pen rectangle last step
+    penSlot: 0, // deterministic resting-place index, assigned in flock spawn order
+    penAge: 0, // seconds spent settling inside; bounds traffic behind resters
+    resting: false, // settled locally; arrivals can wake it instead of deadlocking
     scared: 0, // 0..1 how strongly the dog currently pushes this sheep
   };
 }

@@ -33,6 +33,10 @@ const attIdx = [];
 
 export function stepFlock(state, dt) {
   const ctx = buildContext(state);
+  for (const s of ctx.sheep) {
+    s.lastX = s.x;
+    s.lastY = s.y;
+  }
 
   // Pass 1: velocities/headings from local interactions (simultaneous update).
   for (let i = 0; i < ctx.sheep.length; i++) stepSheepHeading(ctx, i, dt);
@@ -42,6 +46,7 @@ export function stepFlock(state, dt) {
 
   // Pass 3: positional pressure — sheep behave like an incompressible liquid.
   applyPressure(ctx.sheep, ctx.grid, ctx.p, dt);
+  for (const s of ctx.sheep) s.moveSpeed = Math.hypot(s.x - s.lastX, s.y - s.lastY) / dt;
   return state;
 }
 
@@ -69,12 +74,6 @@ function buildContext(state) {
 
   grid.clear();
   for (let i = 0; i < n; i++) grid.insert(i, sheep[i].x, sheep[i].y);
-
-  // Pen centre + radius, used to settle penned sheep.
-  const pen = world.pen;
-  const penCx = pen.x + pen.w / 2;
-  const penCy = pen.y + pen.h / 2;
-  const penHalf = Math.min(pen.w, pen.h) / 2;
 
   // Barycenter of the free (unpenned) flock plus the gate as the fallback goal
   // for the last stragglers (documented deviation: the paper's model is purely
@@ -105,9 +104,6 @@ function buildContext(state) {
     wDogEff,
     windX,
     windY,
-    penCx,
-    penCy,
-    penHalf,
     freeN,
     freeGoal: { x: freeX, y: freeY },
     gateGoal: world.gatePoint,
@@ -122,6 +118,10 @@ function buildContext(state) {
 function stepSheepHeading(ctx, i, dt) {
   const { sheep, p } = ctx;
   const s = sheep[i];
+  if (s.penned) {
+    stepPennedHeading(ctx, s, dt);
+    return;
+  }
 
   const order = gatherOrder(ctx, i, s);
   const att = attraction(ctx, s, order);
@@ -144,10 +144,6 @@ function stepSheepHeading(ctx, i, dt) {
   const impl = cohesionPull(ctx, s);
   sx += impl.x;
   sy += impl.y;
-
-  const pen = penSettling(ctx, s);
-  sx += pen.x;
-  sy += pen.y;
 
   const wall = wallAvoidance(ctx, s);
   sx += wall.x;
@@ -340,15 +336,49 @@ function cohesionPull(ctx, s) {
   return { x: (dx / d) * w, y: (dy / d) * w };
 }
 
-/** Penned sheep settle toward the middle of the pen instead of drifting out. */
-function penSettling(ctx, s) {
-  const { p, penCx, penCy, penHalf } = ctx;
-  if (!s.penned) return { x: 0, y: 0 };
-  const dx = penCx - s.x;
-  const dy = penCy - s.y;
-  const d = Math.hypot(dx, dy) || 0.0001;
-  const pull = p.wPen * clamp(d / (penHalf * 0.7), 0, 1.4);
-  return { x: (dx / d) * pull, y: (dy / d) * pull };
+/** Stable, far-side-first rest slots keep the gateway clear for new arrivals. */
+function penRestTarget(ctx, s) {
+  const { world, p } = ctx;
+  const pen = world.pen;
+  const pad = p.rSheep + 1;
+  const cols = Math.max(1, Math.floor((pen.w - pad * 2) / p.penSpacing) + 1);
+  const baseRows = Math.max(1, Math.floor((pen.h - pad * 2) / p.penSpacing) + 1);
+  const rows = Math.max(baseRows, Math.ceil(ctx.sheep.length / cols));
+  const spacingY = Math.min(p.penSpacing, (pen.h - pad * 2) / Math.max(1, rows - 1));
+  const slot = (s.penSlot || 0) % (cols * rows);
+  const col = cols - 1 - Math.floor(slot / rows);
+  const row = slot % rows;
+  const x = pen.x + pen.w / 2 + (col - (cols - 1) / 2) * p.penSpacing;
+  return {
+    // Campaign and generated gates face left; keep the whole approach lane open.
+    x: pen.gate.side === 'left' ? Math.max(x, pen.x + p.penGateClearance) : x,
+    y: pen.y + pen.h / 2 + (row - (rows - 1) / 2) * spacingY,
+  };
+}
+
+/** Safe-zone movement: no flock noise or dog pressure, just a calm arrival. */
+function stepPennedHeading(ctx, s, dt) {
+  const { p, world } = ctx;
+  const target = penRestTarget(ctx, s);
+  const dx = target.x - s.x;
+  const dy = target.y - s.y;
+  const d = Math.hypot(dx, dy);
+  s.scared = 0;
+  s.penAge += dt;
+  s.panic = Math.max(0, s.panic - p.panicDecay * s.panic * dt);
+  const clearOfGate = world.pen.gate.side !== 'left' || s.x >= world.pen.x + p.penGateClearance;
+  s.resting = clearOfGate && (d <= p.penRestRadius || s.penAge >= p.penSettleTime);
+  if (s.resting) {
+    s.vx = 0;
+    s.vy = 0;
+    return;
+  }
+  s.h = Math.atan2(dy, dx);
+  const arrival = clamp(d / p.penArrive, 0, 1);
+  const speed = p.speedSheep * p.calmSpeed * p.penSpeed * arrival * terrainFactor(world, s.x, s.y);
+  // Steering directly into the slot avoids turn-rate orbiting at walking speed.
+  s.vx = (dx / d) * speed;
+  s.vy = (dy / d) * speed;
 }
 
 /**
@@ -402,7 +432,7 @@ function applyHeading(ctx, s, f, dt) {
     p.speedSheep * (p.calmSpeed + (1 - p.calmSpeed) * activity) +
     (p.speedSheepPanic - p.speedSheep) * s.panic;
   speed *= terrainFactor(world, s.x, s.y);
-  if (s.penned) speed *= 0.42;
+  s.resting = false;
   s.vx = Math.cos(s.h) * speed;
   s.vy = Math.sin(s.h) * speed;
 }
@@ -415,8 +445,9 @@ function integrateSheep(ctx, s, dt) {
 
   if (resolveObstacles(world, s, p.rSheep)) slideAroundObstacle(world, s, p);
   const fenceHit = resolveFence(world, s, p.rSheep, p.rSheep + p.fenceFunnel);
-  if (fenceHit) {
-    // Funnel along the fence toward the gate instead of bouncing off it.
+  if (fenceHit && !s.penned) {
+    // Only free sheep funnel toward the gate; inside it would pull resters
+    // sideways off their slots whenever they approach the far fence.
     const want = Math.atan2(fenceHit.ty, fenceHit.tx);
     s.h += angleDelta(want, s.h) * 0.6;
   }
@@ -426,6 +457,10 @@ function integrateSheep(ctx, s, dt) {
   }
 
   s.penned = inPen(world.pen, s.x, s.y);
+  if (!s.penned) {
+    s.resting = false;
+    s.penAge = 0;
+  }
 }
 
 /**
@@ -485,15 +520,26 @@ function applyPressure(sheep, grid, p, dt) {
       if (j <= i) continue;
       const b = sheep[j];
       const d2 = dist2(a.x, a.y, b.x, b.y);
-      if (d2 >= minD2 || d2 === 0) continue;
+      if (d2 >= minD2 || d2 === 0 || (a.resting && b.resting)) continue;
       const d = Math.sqrt(d2);
       const push = ((minD - d) / d) * 0.5 * strength;
       const dx = (a.x - b.x) * push;
       const dy = (a.y - b.y) * push;
-      a.x += dx;
-      a.y += dy;
-      b.x -= dx;
-      b.y -= dy;
+      displacePair(a, b, dx, dy);
     }
   }
+}
+
+/** Separate a pair; an arrival wakes a rester instead of making a wall. */
+function displacePair(a, b, dx, dy) {
+  if (a.resting !== b.resting) {
+    a.penAge = 0;
+    b.penAge = 0;
+    a.resting = false;
+    b.resting = false;
+  }
+  a.x += dx;
+  a.y += dy;
+  b.x -= dx;
+  b.y -= dy;
 }

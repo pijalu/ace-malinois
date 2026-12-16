@@ -9,6 +9,12 @@ __pycache__/
 
 # raw generated art (inputs to tools/process_sprites.py; regenerate with generate_image)
 assets/raw/
+# Supplied source recordings stay local; normalized web assets are tracked.
+assets/sounds/nature_sound_spa_-_charming_birds_in_a_forest.mp3
+assets/sounds/flock-of-sheep.aiff
+assets/sounds/running-on-grass.wav
+assets/sounds/dog-bark.wav
+assets/sounds/shetland-sheep-baa.mp3
 # dependencies (dev only: eslint + globals; install with `npm ci`)
 node_modules/
 # build output

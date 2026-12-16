@@ -2,7 +2,7 @@
 // Pure simulation; the input shape is {dir?: {x,y}, target?: {x,y}, bark?: bool}.
 
 import { angleDelta, clamp, dist2 } from '../core/vec2.js';
-import { clampToBounds, resolveFence, resolveObstacles, resolvePenForDog } from './world.js';
+import { clampToBounds, resolveFence, resolveObstacles, resolvePenForDog, terrainFactor } from './world.js';
 
 export function createDog(x, y) {
   return {
@@ -22,6 +22,7 @@ export function createDog(x, y) {
     barkX: 0,
     barkY: 0,
     dustTimer: 0,
+    mudFactor: 1, // terrain viscosity at the dog; also drives splash feedback
   };
 }
 
@@ -70,8 +71,9 @@ export function stepDog(dog, world, params, dt, input = {}) {
 
   // Exponential velocity smoothing (responsive but not instant).
   const k = 1 - Math.exp(-params.dogResponse * dt);
-  dog.vx += (desiredX - dog.vx) * k;
-  dog.vy += (desiredY - dog.vy) * k;
+  dog.mudFactor = terrainFactor(world, dog.x, dog.y);
+  dog.vx += (desiredX * dog.mudFactor - dog.vx) * k;
+  dog.vy += (desiredY * dog.mudFactor - dog.vy) * k;
 
   dog.x += dog.vx * dt;
   dog.y += dog.vy * dt;
@@ -94,9 +96,10 @@ export function stepDog(dog, world, params, dt, input = {}) {
   if (dog.barkBoost > 0) dog.barkBoost = Math.max(0, dog.barkBoost - dt / params.barkDecay);
   if (dog.cooldown > 0) dog.cooldown = Math.max(0, dog.cooldown - dt);
 
-  // Dust puffs while sprinting (renderer hint).
+  // Ground-contact effects use the slowed speed too, otherwise mud suppresses
+  // its own splashes by keeping the dog below the grass-dust threshold.
   dog.dustTimer -= dt;
-  if (speed > maxSpeed * 0.55 && dog.dustTimer <= 0) dog.dustTimer = 0.06;
+  if (speed > maxSpeed * dog.mudFactor * 0.55 && dog.dustTimer <= 0) dog.dustTimer = 0.06;
   return dog;
 }
 

@@ -21,6 +21,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startServer } from '../tools/serve.mjs';
 import { runLivingRenderChecks } from './living-render.check.mjs';
+import { runAudioRenderChecks } from './audio-render.check.mjs';
+import { runPenRenderChecks } from './pen-render.check.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SHOTS = path.join(ROOT, 'screenshots');
@@ -190,6 +192,8 @@ async function main() {
       assert(b > a + 0.5, `animation cycle stalled (${a.toFixed(2)} -> ${b.toFixed(2)})`);
     });
 
+    await runAudioRenderChecks({ test, js, ab });
+
     await test('every animation strip holds its declared frames (no merged frames)', async () => {
       // A strip whose drawings were merged into fewer frames than it declares
       // renders two animals / a cut frame at once and that reads as flicker, so
@@ -305,8 +309,13 @@ async function main() {
 
     await runLivingRenderChecks({ test, js });
 
-    await test('bark button fires a bark and starts the cooldown', async () => {
-      const before = await js('return window.__ace.game.stats.barks');
+    await test('bark button fires the recorded bark and starts the cooldown', async () => {
+      const before = await js(`const A = window.__ace;
+        const media = A.audio.media.bark;
+        window.__barkPlays = 0;
+        const play = media.play.bind(media);
+        media.play = () => { window.__barkPlays++; return play(); };
+        return A.game.stats.barks;`);
       await ab(['click', '#bark-btn']);
       await sleep(350);
       const after = await js(`return {
@@ -317,6 +326,8 @@ async function main() {
       assert(after.barks > before, `barks stayed at ${after.barks}`);
       assert(after.cooldown > 0, 'bark cooldown did not start');
       assert(after.cooldown <= after.max, 'cooldown exceeds its maximum');
+      const plays = await js('return window.__barkPlays');
+      assert(plays === 1, `recorded bark played ${plays} times, expected once`);
     });
 
     await test('bark boost widens the fear radius, then decays', async () => {
@@ -380,6 +391,24 @@ async function main() {
       assert(mud === 1, `creek world has ${mud} mud regions`);
     });
 
+    await test('mud slows Ace and draws visible splashes', async () => {
+      await js(`const A = window.__ace;
+        const d = A.game.dog;
+        const m = A.game.world.mud[0];
+        d.x = m.cx - 30; d.y = m.cy; d.vx = 0; d.vy = 0;
+        A.input.target = { x: m.cx + 70, y: m.cy };
+        return 1;`);
+      await sleep(700);
+      const r = await js(`const A = window.__ace;
+        return { factor: A.game.dog.mudFactor, speed: A.game.dog.speed,
+          particles: A.renderer.particles.map((p) => p.type) };`);
+      assert(r.factor < 1, `Ace has no mud contact state (${r.factor})`);
+      assert(r.speed > 20, `Ace never moved through the mud (${r.speed})`);
+      assert(r.particles.includes('mudSplat') && r.particles.includes('mud'),
+        `no mud splashes were drawn: ${r.particles.join(',')}`);
+      await shot('06-mud.png');
+    });
+
     await test('autopilot can drive the flock into the pen', async () => {
       await js('window.__ace.startLevel(0); window.__ace.state.assist = true; return 1');
       let snap = null;
@@ -395,6 +424,8 @@ async function main() {
       await shot('02-pen.png');
       await js('window.__ace.state.assist = false; return 1');
     });
+
+    await runPenRenderChecks({ test, js, shot });
 
     await test('endless levels generate past the authored set, and quips reach the hint line', async () => {
       const r = await js(`const A = window.__ace;
@@ -439,11 +470,14 @@ async function main() {
         canvas: [document.getElementById('game').clientWidth, document.getElementById('game').clientHeight],
         bark: (() => { const r = document.getElementById('bark-btn').getBoundingClientRect();
           return r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1 && r.width > 40; })(),
+        sound: (() => { const r = document.getElementById('sound-btn').getBoundingClientRect();
+          return r.left >= 0 && r.top >= 0 && r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1; })(),
         chips: document.querySelectorAll('#hud-top .chip').length,
       }`);
       assert(m.scroll <= m.w, `page overflows horizontally (${m.scroll} > ${m.w})`);
       assert(m.canvas[0] === 390 && m.canvas[1] === 844, `canvas ${m.canvas.join('x')}`);
       assert(m.bark, 'bark button is clipped off screen');
+      assert(m.sound, 'sound button is clipped off screen');
       assert(m.chips >= 2, `hud chips: ${m.chips}`);
       await shot('03-mobile.png');
 

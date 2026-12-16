@@ -242,6 +242,17 @@ body {
   right: calc(60px + env(safe-area-inset-right, 0px));
 }
 
+#sound-btn {
+  right: calc(108px + env(safe-area-inset-right, 0px));
+}
+
+@media (max-width: 600px) {
+  #sound-btn {
+    top: calc(60px + env(safe-area-inset-top, 0px));
+    right: calc(12px + env(safe-area-inset-right, 0px));
+  }
+}
+
 /* --------------------------------------------------------------- overlay */
 #overlay {
   position: absolute;
