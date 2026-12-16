@@ -19,3 +19,5 @@ assets/sounds/shetland-sheep-baa.mp3
 node_modules/
 # build output
 _site/
+# local visual-review artifacts; canonical review shots remain tracked
+screenshots/review/
