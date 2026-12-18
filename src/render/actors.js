@@ -100,7 +100,7 @@ export function drawBillboard(ctx, cam, img, o) {
   const fw = img.width / o.frames;
   const fh = img.height;
   const hpx = o.height * p.scale;
-  const wpx = hpx * (fw / fh);
+  const wpx = o.widthWorld ? o.widthWorld * p.scale : hpx * (fw / fh);
   const top = p.sy - hpx - (o.elevPx || 0);
   if (p.sx + wpx / 2 < -4 || p.sx - wpx / 2 > cam.w + 4 || top > cam.h + 4 || top + hpx < -4) return;
   ctx.save();

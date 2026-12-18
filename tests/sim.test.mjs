@@ -634,6 +634,12 @@ test('sheep life: a stationary flock grazes, looks up and lies down; panic drops
   assert.equal(life.pose, 'run', 'a sprinting sheep must run');
 });
 
+test('sheep life: moving sheep always use the run pose', () => {
+  const life = new SheepLife(19);
+  life.setPose('stand');
+  assert.equal(life.update(DT, 27, 0), 'run');
+});
+
 test('sheep life: lying art is forbidden while the sheep is moving', () => {
   const life = new SheepLife(11);
   life.setPose('lie');

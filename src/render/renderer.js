@@ -1,3 +1,4 @@
+const DOG_CANONICAL_WIDTH_RATIO = 1.291;
 // 2.5D canvas renderer.
 //
 // The ground is a flat world plane projected obliquely (see camera.js): terrain
@@ -383,6 +384,7 @@ export class Renderer {
       flip: fr.flip,
       frame: fr.frame,
       frames: fr.frames,
+      widthWorld: DOG_CANONICAL_WIDTH_RATIO * ANIM.dog.height,
       elevPx: fr.bobWorld * cam.project(d.x, d.y).scale,
     });
   }
