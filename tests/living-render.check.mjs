@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 
 async function checkDogPoses(test, js) {
-  await test('dog stays visible and physically scaled in every pose and heading', async () => {
+  await test('dog stays visible and preserves sprite proportions in every pose and heading', async () => {
     const samples = await js(`const R = window.__ace.renderer;
       const d = window.__ace.game.dog;
       const life = R.actors.lifeOf(d, 'dog');
@@ -41,7 +41,8 @@ async function checkDogPoses(test, js) {
                 minY = Math.min(minY, yy); maxY = Math.max(maxY, yy);
               }
             }
-            out.push({ pose, sector, invisible: maxX < 0, cellHeight: a[8] / scale, renderWidth: a[7] / scale,
+            out.push({ pose, sector, invisible: maxX < 0, cellHeight: a[8] / scale,
+              sourceAspect: a[3] / a[4], renderAspect: a[7] / a[8],
               width: (maxX - minX + 1) / c.height * a[8] / scale,
               height: (maxY - minY + 1) / c.height * a[8] / scale });
           }
@@ -49,11 +50,10 @@ async function checkDogPoses(test, js) {
       } finally { ctx.drawImage = original; delete ctx.__dogDraw; d.speed = previousSpeed; }
       return out;`);
     const invisible = samples.filter((s) => s.invisible);
-    const renderWidths = samples.map((s) => s.renderWidth);
-    assert(Math.max(...renderWidths) - Math.min(...renderWidths) < 0.01,
-      `dog billboard width changes across sprites: ${Math.min(...renderWidths).toFixed(1)}-${Math.max(...renderWidths).toFixed(1)}`);
     assert.deepEqual(invisible, [], `invisible dog samples: ${JSON.stringify(invisible)}`);
     for (const s of samples) {
+      assert(Math.abs(s.renderAspect / s.sourceAspect - 1) < 0.001,
+        `${s.pose}/${s.sector} aspect ratio ${s.renderAspect.toFixed(3)} distorts source ratio ${s.sourceAspect.toFixed(3)}`);
       const expected = { stand: 84, look: 84, bark: 84, sit: 84, lie: 71, scratch: 80, sniff: 80, sleep: 62 }[s.pose] || 88;
       assert(Math.abs(s.cellHeight - expected) < 0.01,
         `${s.pose}/${s.sector} cell height ${s.cellHeight.toFixed(1)}, expected ${expected}`);
