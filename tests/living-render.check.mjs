@@ -54,7 +54,7 @@ async function checkDogPoses(test, js) {
     for (const s of samples) {
       assert(Math.abs(s.renderAspect / s.sourceAspect - 1) < 0.001,
         `${s.pose}/${s.sector} aspect ratio ${s.renderAspect.toFixed(3)} distorts source ratio ${s.sourceAspect.toFixed(3)}`);
-      const expected = { stand: 84, look: 84, bark: 84, sit: 84, lie: 71, scratch: 80, sniff: 80, sleep: 62 }[s.pose] || 88;
+      const expected = { stand: 84, look: 84, bark: 84, sit: 84, lie: 71, scratch: 80, sniff: 69, sleep: 62 }[s.pose] || 88;
       assert(Math.abs(s.cellHeight - expected) < 0.01,
         `${s.pose}/${s.sector} cell height ${s.cellHeight.toFixed(1)}, expected ${expected}`);
     }
@@ -65,6 +65,9 @@ async function checkDogPoses(test, js) {
         `${s.pose}/${s.sector} visible height ${s.height.toFixed(1)} is outside the common actor scale`);
     }
     const run = samples.find((s) => s.pose === 'run' && s.sector === 0);
+    const sniff = samples.find((s) => s.pose === 'sniff' && s.sector === 0);
+    assert(Math.abs(sniff.width / run.width - 1) <= 0.05,
+      `sniffing dog body span differs from run (${sniff.width.toFixed(1)} vs ${run.width.toFixed(1)})`);
     const lie = samples.find((s) => s.pose === 'lie' && s.sector === 0);
     assert(lie.height < run.height * 0.85,
       `alert lying dog is too tall (${lie.height.toFixed(1)} vs run ${run.height.toFixed(1)})`);
@@ -217,7 +220,7 @@ async function checkBilateralGait(test, js) {
 }
 
 async function checkAnatomicalScale(test, js) {
-  await test('every dog pose keeps the same anatomical head scale', async () => {
+  await test('dog pose heads stay stable and upright poses share anatomical scale', async () => {
     const poses = await js(`const { ANIM } = await import('/src/render/sheets.js');
       const A = window.__ace.renderer.assets;
       const regions = {
@@ -256,9 +259,12 @@ async function checkAnatomicalScale(test, js) {
       return out;`);
     const reference = poses.run.worldHead;
     for (const [pose, r] of Object.entries(poses)) {
+      assert(r.frameRange <= 10, `${pose} head size changes ${r.frameRange.toFixed(1)}% across its frames`);
+      // Sniff has different generated head/body proportions; its world scale is
+      // guarded by the full-body span regression in checkDogPoses instead.
+      if (pose === 'sniff') continue;
       const difference = Math.abs(r.worldHead / reference - 1) * 100;
       assert(difference <= 5, `${pose} head differs from run by ${difference.toFixed(1)}%`);
-      assert(r.frameRange <= 10, `${pose} head size changes ${r.frameRange.toFixed(1)}% across its frames`);
     }
   });
 }

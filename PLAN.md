@@ -211,7 +211,9 @@ Solvability (seeded auto-dog, `tests/sim.test.mjs`): all seven levels win on see
   exchange the near/far shaded leads of frames 1–3, rear support swaps left/right, and
   the gathered frames retain low airborne paw clearance. Idle cell heights are calibrated
   against the side run's dark ear/muzzle envelope, so sitting, lying and sleeping are
-  lower through anatomy rather than by shrinking the dog.
+  lower through anatomy rather than by shrinking the dog. Sniff instead uses the side
+  run's visible body span (~105 world units): that sheet has different head/body
+  proportions, and muzzle-only calibration produced an oversized torso.
   The old 4-drawing sheets had large pose deltas between frames
   (legs swinging across big angles) and the renderer snapped the phase back to frame 0
   whenever a sheep slowed — together with unstabilised view/mirror switching that was the

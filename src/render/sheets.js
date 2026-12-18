@@ -29,10 +29,10 @@ export const ANIM = {
     frames: { run: 6, stand: 4, sit: 4, look: 4, lie: 4, sleep: 4, scratch: 4, sniff: 4, bark: 3 },
     fps: { run: 18, stand: 2.4, sit: 3.2, look: 3.2, lie: 2.4, sleep: 2.0, scratch: 7, sniff: 5, bark: 9 },
     height: 88,
-    // Calibrated against the dark ear/muzzle envelope of the side run: every
-    // pose keeps the same anatomical head size. Lower postures are lower because
-    // their silhouette changes, not because the whole drawing is scaled down.
-    heights: { stand: 84, look: 84, bark: 84, sit: 84, lie: 71, scratch: 80, sniff: 80, sleep: 62 },
+    // Most idle heights use the side run's dark ear/muzzle envelope. Sniff instead
+    // matches its visible body span: this sheet's head/body proportions made
+    // muzzle-only calibration produce an oversized torso (measured at 80).
+    heights: { stand: 84, look: 84, bark: 84, sit: 84, lie: 71, scratch: 80, sniff: 69, sleep: 62 },
     ref: 235,
     bob: 3.2,
   },
