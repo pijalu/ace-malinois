@@ -16,7 +16,6 @@ const MOVE_OFF = 9;
  * `speedSheep * calmSpeed` (~23 u/s), so their thresholds sit above that amble,
  * and only mud or a stand-still drops a sheep below `SHEEP_REST_MAX`.
  */
-const SHEEP_MOVE_ON = 31;
 const SHEEP_MOVE_OFF = 26;
 /** Any visible translation stands a lying sheep up; calm ambling is ~23 u/s. */
 const SHEEP_REST_MAX = 1;
@@ -211,7 +210,7 @@ export class SheepLife {
   update(dt, speed, panic = 0) {
     if (this.alert > 0) this.alert -= dt;
 
-    if (speed > SHEEP_MOVE_ON || panic > 0.12) {
+    if (speed > SHEEP_MOVE_OFF || panic > 0.12) {
       this.still = 0;
       if (this.pose !== 'run') {
         this.pose = 'run';

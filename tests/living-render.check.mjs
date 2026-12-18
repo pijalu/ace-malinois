@@ -41,7 +41,7 @@ async function checkDogPoses(test, js) {
                 minY = Math.min(minY, yy); maxY = Math.max(maxY, yy);
               }
             }
-            out.push({ pose, sector, invisible: maxX < 0, cellHeight: a[8] / scale,
+            out.push({ pose, sector, invisible: maxX < 0, cellHeight: a[8] / scale, renderWidth: a[7] / scale,
               width: (maxX - minX + 1) / c.height * a[8] / scale,
               height: (maxY - minY + 1) / c.height * a[8] / scale });
           }
@@ -49,6 +49,9 @@ async function checkDogPoses(test, js) {
       } finally { ctx.drawImage = original; delete ctx.__dogDraw; d.speed = previousSpeed; }
       return out;`);
     const invisible = samples.filter((s) => s.invisible);
+    const renderWidths = samples.map((s) => s.renderWidth);
+    assert(Math.max(...renderWidths) - Math.min(...renderWidths) < 0.01,
+      `dog billboard width changes across sprites: ${Math.min(...renderWidths).toFixed(1)}-${Math.max(...renderWidths).toFixed(1)}`);
     assert.deepEqual(invisible, [], `invisible dog samples: ${JSON.stringify(invisible)}`);
     for (const s of samples) {
       const expected = { stand: 84, look: 84, bark: 84, sit: 84, lie: 71, scratch: 80, sniff: 80, sleep: 62 }[s.pose] || 88;
