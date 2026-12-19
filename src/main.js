@@ -250,6 +250,11 @@ canvas.addEventListener('pointerdown', () => audio.unlock());
 /** 'ooo' easter egg: tour the dog's whole idle repertoire while it stays put. */
 function startDogShowcase() {
   if (!game || state.screen !== 'playing') return;
+  // A live move order would outrank the tour on its first tick (the dog is
+  // often still coasting when the cheat is typed): drop it so the dog stops
+  // and the tour is actually visible.
+  input.clearTarget();
+  input.target = null;
   renderer.actors.lifeOf(game.dog, 'dog').startShowcase();
 }
 

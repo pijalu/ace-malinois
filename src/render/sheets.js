@@ -31,26 +31,25 @@ export const ANIM = {
     frames: { run: 6, stand: 4, sit: 4, look: 4, lie: 4, sleep: 4, sleep2: 4, clean: 4, scratch: 4, sniff: 4, bark: 3 },
     fps: { run: 18, stand: 2.4, sit: 3.2, look: 3.2, lie: 2.4, sleep: 2.0, sleep2: 2.0, clean: 2.8, scratch: 7, sniff: 5, bark: 9 },
     height: 88,
-    // Cell heights, re-derived for the redrawn sheets. The pipeline scales every
-    // sheet's content to a 192px-tall cell, so the dog's drawn size is
-    // cellHeight × (content_h/192); each sheet's content height and aspect were
-    // measured, and the cell heights below were solved so every pose lands on
-    // its anatomical target: standing ≈ 46 world units, a touch below the
-    // sheep's 56. Run and sit compress per view (a profile stride is a low,
-    // long silhouette; head-on is tall); lie/sleep fold down; the grooming and
-    // sniffing poses keep the torso span.
+    // Cell heights preserve the original drawn scale, which the sprite pipeline
+    // normalizes per sheet (content into a 192px-tall cell): standing/sitting
+    // poses draw at ~77-78 world units against the sheep's ~56, run strides at
+    // ~80, folded poses lower (alert lie 63, dozing-with-foot 57, grooming 64,
+    // curled sleep 54). The redrawn sheets' cells (sit front, scratch, sleep2,
+    // clean) were re-solved from their measured content height so they land on
+    // the same drawn size as the sheets they replaced.
     heights: {
-      run: { side: 37.5, fq: 45.6, front: 51.8, bq: 45.3, back: 53.9 },
-      stand: 50.2,
-      look: 50.2,
-      bark: 54.2,
-      sit: { side: 34.5, fq: 36.7, front: 38.4 },
-      lie: 27.3,
-      sleep: 19.4,
-      sleep2: 25.4,
-      clean: 28.1,
-      scratch: 34.1,
-      sniff: 29.5,
+      run: 88,
+      stand: 84,
+      look: 84,
+      bark: 84,
+      sit: { side: 84, fq: 84, front: 83.1 },
+      lie: 71,
+      sleep: 62,
+      sleep2: 65.9,
+      clean: 69,
+      scratch: 79.6,
+      sniff: 69,
     },
     ref: 235,
     bob: 3.2,

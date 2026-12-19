@@ -96,6 +96,8 @@ const DOG_NEXT = {
 
 /** The whole idle repertoire, walked one pose at a time by the 'ooo' cheat. */
 const DOG_SHOWCASE = ['stand', 'sit', 'look', 'sniff', 'scratch', 'clean', 'lie', 'sleep', 'sleep2', 'bark'];
+/** Seconds of sustained movement that cancel the tour (a coasting dog stops). */
+const SHOWCASE_CANCEL = 0.5;
 
 /**
  * The Malinois' idle repertoire: stand, sit, look around, sniff, lie down,
@@ -115,6 +117,7 @@ export class DogLife {
     this.showQueue = null;
     this.showHold = 0;
     this.showTimer = 0;
+    this.showMove = 0;
   }
 
   /** One-shot bark pose (the game fires this when the dog actually barks). */
@@ -167,8 +170,11 @@ export class DogLife {
   /** Advance the pose tour; returns true when the tour owns this tick. */
   updateShowcase(dt, speed) {
     if (!this.showQueue) return false;
-    if (speed > MOVE_ON) {
-      this.showQueue = null; // real movement outranks the tour
+    // Movement outranks the tour, but only once it is sustained: the dog is
+    // usually still coasting to a stop when the tour starts.
+    this.showMove = speed > MOVE_ON ? this.showMove + dt : 0;
+    if (this.showMove > SHOWCASE_CANCEL) {
+      this.showQueue = null;
       return false;
     }
     this.showTimer += dt;

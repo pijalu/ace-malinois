@@ -374,12 +374,12 @@ As built (sheet inventory, see `src/render/sheets.js` for the enforced table):
   drawn one (`resolveView`), so an idle dog seen from behind still shows its
   profile sheet mirrored, never a blank. `look` uses standing head/ear art rather
   than a duplicate sit.
-  Pose heights are calibrated per sheet: the sprite pipeline normalizes every
-  sheet's content to a 192px cell, so each pose's cell height (world units) is
-  solved from the measured content height and aspect to land on an anatomical
-  target — standing 46, sit/scratch 32, clean 26, alert lie 24, dozing-with-foot
-  22, curled sleep 17 — against the sheep's ~56, with run/sit varying per view.
-  The enforced numbers live in `src/render/sheets.js` (`heights` + `poseHeight`).
+  Pose heights preserve the original drawn scale, re-solved per sheet for the
+  redrawn art: the pipeline normalizes each sheet's content to a 192px cell, so
+  the cell heights in `src/render/sheets.js` (`heights` + `poseHeight`) keep
+  every pose at the size the shared table used to draw — standing/sitting ~78
+  world units against the sheep's ~56, run strides ~80, folded poses lower
+  (alert lie 63, dozing-with-foot 57, grooming 64, curled sleep 54).
 * Sheep: `run` (side/fq/front/bq/back, 6), `graze` (side/fq, 4), `look` (side, 4),
   `lie` (side, 4) — each in three coats.
 

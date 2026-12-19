@@ -712,14 +712,14 @@ test('dog life: the showcase tour walks every pose, then hands back to the FSM',
   assert.equal(life.pose, 'stand');
 });
 
-test('dog life: movement cancels the showcase tour immediately', () => {
+test('dog life: sustained movement cancels the showcase tour', () => {
   const life = new DogLife(5);
   life.startShowcase(2.4);
-  life.update(1 / 60, 0);
-  assert.equal(life.pose, 'stand');
   life.update(1 / 60, 150);
-  assert.equal(life.pose, 'run', 'movement must drop the dog into its run cycle');
-  assert.equal(life.showQueue, null, 'movement must clear the tour queue');
+  assert.notEqual(life.showQueue, null, 'a single fast frame (coasting dog) must not kill the tour');
+  for (let i = 0; i < 60; i++) life.update(1 / 60, 150);
+  assert.equal(life.pose, 'run', 'sustained movement must drop the dog into its run cycle');
+  assert.equal(life.showQueue, null, 'sustained movement must clear the tour queue');
 });
 
 test('sheep life: a stationary flock grazes, looks up and lies down; panic drops it to run', () => {
