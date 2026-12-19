@@ -26,13 +26,15 @@ Add `?seed=1234` to the URL to replay the same endless meadows.
 | R | Restart the level |
 | H | Autopilot assist (shows the drive point) |
 | M | Flock metrics overlay |
+| O O O | Hidden: Ace tours its whole idle repertoire |
 | Speaker button | Mute/unmute all audio; remembered across visits |
 
 ## What is on the field
 
 - **The Malinois** walks, runs, sits, looks around, sniffs, lies down, sleeps
-  (twitching a paw), scratches itself and barks — it decides on its own when
-  nothing is asked of it, and reacts to the player.
+  (twitching a paw), dozes with a hind foot in the air, grooms itself, scratches
+  and barks — it decides on its own when nothing is asked of it, and reacts to
+  the player.
 - **The sheep** run, graze, look up from the grass and lie down only when stationary;
   free sheep get up when the dog comes close, while penned sheep settle and rest.
 - **Field audio**: forest ambience, moving-flock and grass-step loops, individual baas

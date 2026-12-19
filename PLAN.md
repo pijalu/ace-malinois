@@ -80,6 +80,17 @@ P(t) = |(1/N) Σ unit(v_i)|            polarization  (0..1)
 10. **Local gate invitation**: recently panicked sheep within `penAttractRadius` of an
    open gate aim just inside it. The panic threshold and short range prevent an
    untouched idle flock from completing a level on its own.
+11. **Pressure-gated entry**: the gate itself only admits sheep under dog pressure
+   (`penEntryPanic`, with `penEntryGrace` as a short memory after the panic decays);
+   the funnel tangent steers only pressured sheep. A calm flock brushing the fence
+   is no longer walked to the opening and self-penned (measured on Long Meadow).
+12. **Obstacle steering**: the dog's course bends around obstacles, fence and bounds
+   before contact (`dogAvoidAhead`/`dogAvoidWeight`), and a stuck watchdog
+   (`dogStuckTime`) slides it along the nearest block's tangent when push-outs still
+   eat the movement — flipping sides when a slide stays blocked and pausing after
+   repeated failures on an unreachable course. Sheep pre-steer around obstacles
+   (`wObst`/`obstBand`) so a driven flock flows around rocks instead of grinding
+   against them while the dog pushes from the far side.
 
 ## 2. Stack & constraints
 
@@ -154,9 +165,12 @@ screenshots/            validation screenshots
 | `penAttraction` / `penAttractRadius` | 1.6 / 150 | local open-gate invitation / radius |
 | `penEntryPanic` / `penEntryDepth` | 0.04 / 36 | recent-pressure threshold / inside-gate target |
 | `edgeMargin` / `wWall` | 95 / 2.2 | world-edge avoidance band / weight |
+| `wObst` / `obstBand` | 1.1 / 34 | sheep obstacle pre-steer weight / band off the surface |
 | `fenceFunnel` | 16 | gate-seeking tangent band around the pen fence |
 | `pressure` | 0.55 | positional overlap resolution (incompressibility) |
 | `speedDog` / `dogResponse` / `dogArrive` | 238 / 11 / 46 | dog kinematics |
+| `dogAvoidAhead` / `dogAvoidWeight` | 120 / 1.35 | dog steer band beyond clearance / course-bend strength |
+| `dogStuckTime` | 0.5 s | grinding before the watchdog slide starts |
 | `rSheep` / `rDog` | 13 / 17 | collision radii |
 | `penSpeed` / `penArrive` | 0.55 / 48 | calm pen-walk factor / arrival easing distance |
 | `penRestRadius` / `penSettleTime` | 4.5 / 4 s | rest capture / bounded settling time |
@@ -359,12 +373,17 @@ Deterministic per entity seed, so tests can assert the repertoire is reached.
 As built (sheet inventory, see `src/render/sheets.js` for the enforced table):
 
 * Dog: `run` (side/fq/front/bq/back, 6 frames), `stand` (side, 4), `sit`
-  (side/fq/front, 4), `look`, `lie`, `sleep`, `scratch`, `sniff` (side, 4 each),
-  `bark` (side, 3). Missing views fall back to the nearest drawn one
-  (`resolveView`), so an idle dog seen from behind still shows its profile sheet
-  mirrored, never a blank. `look` uses standing head/ear art rather than a duplicate sit.
-  Pose heights preserve physical scale: sit/scratch 70, alert lie 66, sniff 80 and curled
-  sleep 56 against the usual 88, avoiding giant idle silhouettes.
+  (side/fq/front, 4), `look`, `lie`, `sleep`, `sleep2`, `clean`, `scratch`,
+  `sniff` (side, 4 each), `bark` (side, 3). Missing views fall back to the nearest
+  drawn one (`resolveView`), so an idle dog seen from behind still shows its
+  profile sheet mirrored, never a blank. `look` uses standing head/ear art rather
+  than a duplicate sit.
+  Pose heights preserve the original drawn scale, re-solved per sheet for the
+  redrawn art: the pipeline normalizes each sheet's content to a 192px cell, so
+  the cell heights in `src/render/sheets.js` (`heights` + `poseHeight`) keep
+  every pose at the size the shared table used to draw — standing/sitting ~78
+  world units against the sheep's ~56, run strides ~80, folded poses lower
+  (alert lie 63, dozing-with-foot 57, grooming 64, curled sleep 54).
 * Sheep: `run` (side/fq/front/bq/back, 6), `graze` (side/fq, 4), `look` (side, 4),
   `lie` (side, 4) — each in three coats.
 
@@ -373,12 +392,18 @@ Dog transitions:
 ```
 moving ──speed>16──▶ run ──speed<9 for 0.22 s──▶ stand
 stand  ──1.5-3.0 s──▶ sit | sniff | look
-sit    ──4-9 s────▶ look (2-4 s) | lie (6-12 s) | scratch (2-3 s) | stand
+sit    ──4-9 s────▶ look (2-4 s) | lie (6-12 s) | clean (3-6 s) | scratch (2-3 s) | stand
 look   ──2-4 s────▶ sit | stand | lie
-lie    ──6-12 s───▶ sleep (6-14 s) | stand
-sleep  ──dwell────▶ stand
+lie    ──6-12 s───▶ sleep (6-14 s) | sleep2 (4-9 s) | stand
+sleep  ──dwell────▶ sleep2 (shift position) | stand
+sleep2 ──dwell────▶ sleep | stand
+clean  ──3-6 s────▶ sit | stand
 bark event ──0.32 s──▶ bark (overrides, then returns to the previous pose)
 ```
+
+Typing `ooo` in game runs a pose tour: the dog walks its whole idle repertoire
+(`startShowcase` in `DogLife`, 2.4 s per pose) and hands back to the normal FSM;
+any real movement cancels the tour.
 
 Sheep transitions: `run` while speed > 31 u/s or panic > 0.12 — note that a calm
 flock still ambles at ≈23 u/s in the boids model, so the threshold sits above the

@@ -7,7 +7,7 @@
 import { TAU, clamp } from '../core/vec2.js';
 import { stepDirection } from '../anim/direction.js';
 import { DogLife, SheepLife } from '../anim/life.js';
-import { ANIM, LOCOMOTION, resolveView, sheetKey } from './sheets.js';
+import { ANIM, LOCOMOTION, poseHeight, resolveView, sheetKey } from './sheets.js';
 
 /** Gain of the idle-pose flip hysteresis (radians past the sector boundary). */
 const VIEW_MARGIN = 0.18;
@@ -69,7 +69,7 @@ export class ActorArt {
     const img = o.assets[sheetKey(kind, artPose, view, o.coat || '')];
     const frames = cfg.frames[artPose] || cfg.frames.run;
     const fps = cfg.fps[artPose] || cfg.fps.run;
-    const height = cfg.heights?.[artPose] || cfg.height;
+    const height = poseHeight(cfg, artPose, view);
 
     // The gait rate is eased so a speed dip does not jump the cycle; idle poses
     // play at their own fixed rate. The cycle stays continuous across pose

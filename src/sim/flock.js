@@ -52,6 +52,15 @@ export function stepFlock(state, dt) {
 
   // Pass 3: positional pressure — sheep behave like an incompressible liquid.
   applyPressure(ctx.sheep, ctx.grid, ctx.p, dt);
+  // Pressure displaces positions directly, so a herd leaning on the pen wall
+  // can squeeze neighbours through the fence after pass 2 already resolved it
+  // (an idle flock self-penned Long Meadow this way on the CI runner):
+  // re-clamp the geometry so the wall wins over the squeeze.
+  for (const s of ctx.sheep) {
+    resolveFence(ctx.world, s, ctx.p.rSheep);
+    resolveObstacles(ctx.world, s, ctx.p.rSheep);
+    clampToBounds(ctx.world, s, ctx.p.rSheep);
+  }
   for (const s of ctx.sheep) s.moveSpeed = Math.hypot(s.x - s.lastX, s.y - s.lastY) / dt;
   return state;
 }
@@ -124,6 +133,10 @@ function buildContext(state) {
 function stepSheepHeading(ctx, i, dt) {
   const { sheep, p } = ctx;
   const s = sheep[i];
+  // Pressure memory: recent dog fear keeps the gate (funnel + admission) open
+  // for a grace window after the panic itself has decayed away.
+  if (!s.penned && s.panic >= p.penEntryPanic) s.pressureMem = p.penEntryGrace;
+  else if (s.pressureMem > 0) s.pressureMem -= dt;
   if (s.penned) {
     stepPennedHeading(ctx, s, dt);
     return;
@@ -158,6 +171,10 @@ function stepSheepHeading(ctx, i, dt) {
   const wall = wallAvoidance(ctx, s);
   sx += wall.x;
   sy += wall.y;
+
+  const obst = obstacleAvoidance(ctx, s);
+  sx += obst.x;
+  sy += obst.y;
 
   applyHeading(ctx, s, { x: sx, y: sy, dogX: dogTerm.x, dogY: dogTerm.y }, dt);
 }
@@ -432,6 +449,37 @@ function wallAvoidance(ctx, s) {
 }
 
 /**
+ * Obstacle pre-steer: before a sheep ever touches a rock/tree it already slides
+ * around it (tangent aligned with its heading) instead of pressing into the
+ * block while the dog pushes from the far side. This is what keeps a sheep
+ * driven at a rock from grinding on it: the flee force aims at the rock, the
+ * tangential term carries the sheep around the silhouette.
+ */
+function obstacleAvoidance(ctx, s) {
+  const { world, p } = ctx;
+  let ax = 0;
+  let ay = 0;
+  for (let i = 0; i < world.obstacles.length; i++) {
+    const o = world.obstacles[i];
+    const dx = s.x - o.x;
+    const dy = s.y - o.y;
+    const d = Math.hypot(dx, dy) || 0.0001;
+    const reach = o.r + p.rSheep + p.obstBand;
+    if (d >= reach) continue;
+    const w = 1 - Math.max(0, d - o.r - p.rSheep) / p.obstBand;
+    let tx = -dy / d;
+    let ty = dx / d;
+    if (tx * Math.cos(s.h) + ty * Math.sin(s.h) < 0) {
+      tx = -tx;
+      ty = -ty;
+    }
+    ax += tx * w + (dx / d) * 0.6 * w;
+    ay += ty * w + (dy / d) * 0.6 * w;
+  }
+  return { x: ax * p.wObst, y: ay * p.wObst };
+}
+
+/**
  * Turn the accumulated forces into a heading (turn-rate limited), then a speed:
  * calm sheep graze and amble, scared sheep run, mud slows, penned sheep settle.
  */
@@ -477,9 +525,10 @@ function integrateSheep(ctx, s, dt) {
 
   if (resolveObstacles(world, s, p.rSheep)) slideAroundObstacle(world, s, p);
   const fenceHit = resolveFence(world, s, p.rSheep, p.rSheep + p.fenceFunnel);
-  if (fenceHit && !s.penned) {
-    // Only free sheep funnel toward the gate; inside it would pull resters
-    // sideways off their slots whenever they approach the far fence.
+  const gateOpen = s.panic >= p.penEntryPanic || s.pressureMem > 0;
+  if (fenceHit && !s.penned && gateOpen) {
+    // Only pressured sheep funnel toward the gate: a calm flock brushing the
+    // fence would otherwise be walked to the opening and pen itself.
     const want = Math.atan2(fenceHit.ty, fenceHit.tx);
     s.h += angleDelta(want, s.h) * 0.6;
   }
@@ -488,11 +537,32 @@ function integrateSheep(ctx, s, dt) {
     s.h = slideHeading(boundNormal, s.h) + (rng() - 0.5) * 0.35;
   }
 
+  const wasPenned = s.penned;
   s.penned = inPen(world.pen, s.x, s.y);
+  if (s.penned && !wasPenned && !gateOpen) rejectCalmEntry(ctx, s);
   if (!s.penned) {
     s.resting = false;
     s.penAge = 0;
   }
+}
+
+/**
+ * The gate admits sheep only under pressure (same bar as penEntryPull): a calm
+ * sheep that drifts through the opening is placed back outside instead of
+ * volunteering into the pen — the dog has to earn every entry. Without this an
+ * idle flock that brushes the fence slowly self-pens (measured on the
+ * idle-flock flow test, Long Meadow).
+ */
+function rejectCalmEntry(ctx, s) {
+  const { world, p } = ctx;
+  const inward = GATE_INWARD[world.pen.gate.side] || GATE_INWARD.left;
+  s.x = world.gatePoint.x - inward.x * (p.rSheep + 1);
+  s.y = world.gatePoint.y - inward.y * (p.rSheep + 1);
+  s.penned = false;
+  s.resting = false;
+  s.penAge = 0;
+  const out = Math.atan2(-inward.y, -inward.x);
+  s.h += angleDelta(out, s.h) * 0.8;
 }
 
 /**

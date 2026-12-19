@@ -41,10 +41,13 @@ export const DEFAULTS = {
   edgeMargin: 95, // wall-avoidance band in world units
   wWall: 2.2, // wall-avoidance weight
   fenceFunnel: 16, // extra radius where the gate-funnel tangent kicks in
+  wObst: 1.1, // sheep obstacle-avoidance weight (tuned: pre-steer around rocks)
+  obstBand: 34, // sheep steer this far off a rock surface before contact
   penAttraction: 1.6, // local invitation through an open gate; no global self-penning
   penAttractRadius: 150,
   penEntryPanic: 0.04, // recent dog pressure required; calm flocks never self-pen
   penEntryDepth: 36, // target just inside the gate, beyond the collision inset
+  penEntryGrace: 1.2, // seconds the gate stays open for a sheep already crossing
   pressure: 0.55, // positional overlap resolution strength
 
   // --- kinematics ---
@@ -55,6 +58,9 @@ export const DEFAULTS = {
   rDog: 17,
   dogResponse: 11, // velocity smoothing rate (1/s)
   dogArrive: 46, // arrival slowdown radius
+  dogAvoidAhead: 120, // dog steer band beyond contact clearance (tuned)
+  dogAvoidWeight: 1.35, // how hard avoidance bends the dog's course
+  dogStuckTime: 0.5, // seconds of grinding before the dog slides along a block
 
   // --- pen settling ---
   penSpeed: 0.55, // calm-amble factor while walking to a rest slot
