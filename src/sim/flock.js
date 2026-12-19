@@ -52,6 +52,15 @@ export function stepFlock(state, dt) {
 
   // Pass 3: positional pressure — sheep behave like an incompressible liquid.
   applyPressure(ctx.sheep, ctx.grid, ctx.p, dt);
+  // Pressure displaces positions directly, so a herd leaning on the pen wall
+  // can squeeze neighbours through the fence after pass 2 already resolved it
+  // (an idle flock self-penned Long Meadow this way on the CI runner):
+  // re-clamp the geometry so the wall wins over the squeeze.
+  for (const s of ctx.sheep) {
+    resolveFence(ctx.world, s, ctx.p.rSheep);
+    resolveObstacles(ctx.world, s, ctx.p.rSheep);
+    clampToBounds(ctx.world, s, ctx.p.rSheep);
+  }
   for (const s of ctx.sheep) s.moveSpeed = Math.hypot(s.x - s.lastX, s.y - s.lastY) / dt;
   return state;
 }

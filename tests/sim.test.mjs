@@ -313,6 +313,32 @@ test('pen: a calm sheep cannot volunteer through the gate — only pressure admi
   }
 });
 
+test('pen: a herd squeezed against the wall cannot bleed through the fence', () => {
+  // The liquid pressure pass displaces positions directly; before the
+  // post-pressure geometry clamp, an idle herd leaning on the pen wall pushed
+  // its inner neighbours through the fence and self-penned (CI, Long Meadow).
+  const level = { ...LEVELS[5], obstacles: [] };
+  const { world, sheep, state, p } = rig({ level, params: { noise: 0, calmWander: 0 } });
+  const pen = world.pen;
+  const crowd = 30;
+  for (let i = 0; i < crowd; i++) {
+    // Overlapping grid pressed against the wall's outside face
+    const s = createSheep(
+      pen.x - p.rSheep - 1 + (i % 5) * 12,
+      pen.y + pen.h / 2 + (Math.floor(i / 5) - 2.5) * 20,
+      makeRng(30 + i),
+      0,
+    );
+    sheep.push(s);
+  }
+  state.dog.x = 40;
+  state.dog.y = 40;
+  step(state, 60 * 10);
+  let inside = 0;
+  for (const s of sheep) if (inPen(pen, s.x, s.y)) inside++;
+  assert.equal(inside, 0, `${inside}/${crowd} sheep squeezed through the fence into the pen`);
+});
+
 test('progression: a gentler opening grows across seven increasingly independent flocks', () => {
   const expectedCounts = [8, 14, 20, 28, 36, 44, 52];
   assert.ok(LEVELS.length >= expectedCounts.length, `only ${LEVELS.length} authored levels`);
@@ -481,6 +507,19 @@ test('flow: an idle flock never self-pens on any level (dog is required)', () =>
     g.start();
     for (let n = 0; n < 60 * 60 && g.status === STATUS.PLAYING; n++) g.update(DT, {});
     assert.notEqual(g.status, STATUS.WON, `level ${g.level.id} ${g.level.name} self-penned with an idle dog`);
+    if (g.metrics.inPen >= g.required * 0.5) {
+      // CI-only diagnostics: this walk diverges per-platform (libm floats), so
+      // dump the end state to identify the entry path when it self-pens.
+      const pen = g.world.pen;
+      console.log(`\n  self-pen diagnostics: ${g.level.name} inPen ${g.metrics.inPen}/${g.required} pen ${JSON.stringify(pen)}`);
+      console.log(`  gate ${JSON.stringify(g.world.gatePoint)} fence ${g.world.fence.length} segs`);
+      for (const s of g.sheep) {
+        if (!inPen(pen, s.x, s.y)) continue;
+        console.log(
+          `    in (${s.x.toFixed(1)},${s.y.toFixed(1)}) penned=${s.penned} panic=${s.panic.toFixed(3)} mem=${(s.pressureMem || 0).toFixed(2)} h=${s.h.toFixed(2)}`,
+        );
+      }
+    }
     assert.ok(g.metrics.inPen < g.required * 0.5, `idle flock stays mostly out (inPen ${g.metrics.inPen}/${g.required})`);
   }
 });
