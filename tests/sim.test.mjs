@@ -40,7 +40,7 @@ function test(name, fn) {
   }
 }
 
-/** Minimal headless rig so we can craft flock scenarios directly. */
+/** Minimal headless rig: craft flock scenarios directly. */
 function rig({ level = LEVELS[0], seed = 99, params = {} } = {}) {
   const rng = makeRng(seed);
   const world = createWorld(level);
@@ -60,7 +60,6 @@ function step(state, n, _input) {
     stepFlock(state, DT);
   }
 }
-
 /** Distance from a point to a segment (used by the generator fairness test). */
 function distToSegment(px, py, ax, ay, bx, by) {
   const dx = bx - ax;
@@ -71,6 +70,16 @@ function distToSegment(px, py, ax, ay, bx, by) {
   return Math.hypot(px - (ax + dx * t), py - (ay + dy * t));
 }
 
+
+/** CI-only end-state dump: the idle walk diverges per platform (libm floats). */
+function dumpSelfPen(g) {
+  const pen = g.world.pen;
+  const inside = g.sheep.filter((s) => inPen(pen, s.x, s.y));
+  const sample = inside.slice(0, 4).map((s) =>
+    `(${s.x.toFixed(0)},${s.y.toFixed(0)} p=${s.penned ? 1 : 0} k=${s.panic.toFixed(2)} m=${(s.pressureMem || 0).toFixed(2)})`,
+  ).join(' ');
+  console.log(`self-pen ${g.level.name}: ${inside.length}/${g.sheep.length} pen ${JSON.stringify(pen)} :: ${sample}`);
+}
 // ---------------------------------------------------------------- stability
 test('stability: 30 s of flocking produces no NaN and stays in bounds', () => {
   const g = new Game(4, { seed: 7 }); // level 5, 56 sheep, wind + mud
@@ -90,7 +99,6 @@ test('stability: 30 s of flocking produces no NaN and stays in bounds', () => {
   }
   assert.ok(Number.isFinite(g.metrics.cohesion) && Number.isFinite(g.metrics.polarization));
 });
-
 // ------------------------------------------------------------- fear response
 test('fear: sheep inside R_D are pushed away, sheep outside are unaffected', () => {
   const level = { ...LEVELS[0], obstacles: [], pen: { x: 5000, y: 5000, w: 10, h: 10 } };
@@ -137,12 +145,7 @@ test('bark: larger displacement than no-bark, and cooldown blocks re-bark', () =
       sheep.push(createSheep(dog.x + Math.cos(a) * 150, dog.y + Math.sin(a) * 150, r2));
     }
     const before = sheep.map((s) => Math.hypot(s.x - dog.x, s.y - dog.y));
-    if (useBark) {
-      state.params.barkCooldown;
-      dog.cooldown = 0;
-      dog.barkBoost = 1; // what tryBark sets
-      dog.cooldown = dog.cooldownMax;
-    }
+    if (useBark) { dog.barkBoost = 1; dog.cooldown = dog.cooldownMax; } // what tryBark sets
     step(state, 40);
     return sheep.map((s, i) => Math.hypot(s.x - dog.x, s.y - dog.y) - before[i]);
   }
@@ -158,8 +161,7 @@ test('bark: larger displacement than no-bark, and cooldown blocks re-bark', () =
   g.update(DT, { bark: true });
   assert.equal(g.stats.barks, 1, 'bark fired');
   assert.ok(g.dog.barkBoost > 0.9, `bark boost active (${g.dog.barkBoost.toFixed(2)})`);
-  const afterFirst = g.dog.cooldown;
-  assert.ok(afterFirst > g.dog.cooldownMax * 0.8, 'cooldown armed');
+  assert.ok(g.dog.cooldown > g.dog.cooldownMax * 0.8, 'cooldown armed');
   g.update(DT, { bark: true });
   assert.equal(g.stats.barks, 1, 'second bark blocked by cooldown');
   for (let i = 0; i < g.dog.cooldownMax * 60 + 4; i++) g.update(DT, {});
@@ -240,8 +242,7 @@ test('fence: sheep cannot pass the pen wall except through the gate', () => {
 });
 
 test('fence: the gate is open — a sheep pushed through it enters the pen', () => {
-  const level = LEVELS[0];
-  const { world, sheep } = rig({ level, params: { noise: 0 } });
+  const { world, sheep } = rig({ level: LEVELS[0], params: { noise: 0 } });
   const pen = world.pen;
   const gateY = pen.y + pen.h / 2;
   const s = createSheep(pen.x - 40, gateY, makeRng(4), 0);
@@ -261,18 +262,13 @@ test('fence: the gate is open — a sheep pushed through it enters the pen', () 
 function resolveFenceSafe(world, s, r) {
   // local copy of the resolver behaviour, without importing internals twice
   const before = { x: s.x, y: s.y };
-  const mod = world.fence;
-  for (const seg of mod) {
+  for (const seg of world.fence) {
     const dx = seg.x2 - seg.x1;
     const dy = seg.y2 - seg.y1;
     const l2 = dx * dx + dy * dy || 1;
     let t = ((s.x - seg.x1) * dx + (s.y - seg.y1) * dy) / l2;
     t = Math.max(0, Math.min(1, t));
-    const cx = seg.x1 + dx * t;
-    const cy = seg.y1 + dy * t;
-    const nx = s.x - cx;
-    const ny = s.y - cy;
-    if (Math.hypot(nx, ny) < r) {
+    if (Math.hypot(s.x - (seg.x1 + dx * t), s.y - (seg.y1 + dy * t)) < r) {
       s.x = before.x;
       s.y = before.y;
       return true;
@@ -305,18 +301,19 @@ test('pen: a calm sheep cannot volunteer through the gate — only pressure admi
     state.dog.x = 40;
     state.dog.y = 40;
     step(state, 60 * 8);
+    const at = `at ${s.x.toFixed(1)},${s.y.toFixed(1)}`;
     if (panic === 0) {
-      assert.ok(!s.penned && !inPen(world.pen, s.x, s.y), `calm sheep self-penned at ${s.x.toFixed(1)},${s.y.toFixed(1)}`);
+      assert.ok(!s.penned && !inPen(world.pen, s.x, s.y), `calm sheep self-penned ${at}`);
     } else {
-      assert.ok(s.penned && inPen(world.pen, s.x, s.y), `pressured sheep was blocked at ${s.x.toFixed(1)},${s.y.toFixed(1)}`);
+      assert.ok(s.penned && inPen(world.pen, s.x, s.y), `pressured sheep was blocked ${at}`);
     }
   }
 });
 
 test('pen: a herd squeezed against the wall cannot bleed through the fence', () => {
-  // The liquid pressure pass displaces positions directly; before the
-  // post-pressure geometry clamp, an idle herd leaning on the pen wall pushed
-  // its inner neighbours through the fence and self-penned (CI, Long Meadow).
+  // The liquid pressure pass displaces positions directly; without the
+  // post-pressure clamp a herd leaning on the wall can push its inner
+  // neighbours past the fence. The clamp keeps the wall winning.
   const level = { ...LEVELS[5], obstacles: [] };
   const { world, sheep, state, p } = rig({ level, params: { noise: 0, calmWander: 0 } });
   const pen = world.pen;
@@ -345,15 +342,13 @@ test('progression: a gentler opening grows across seven increasingly independent
   assert.equal(LEVELS[0].clusters[0].n, expectedCounts[0], 'opening flock must be smaller');
   assert.ok(LEVELS[0].clusters[0].r <= 75, 'opening flock must start close together');
   assert.ok(LEVELS[0].time >= 120, 'opening clock should allow time to learn');
-  for (let i = 0; i < expectedCounts.length; i++) {
+  expectedCounts.forEach((want, i) => {
     const level = LEVELS[i];
-    const count = level.clusters.reduce((sum, c) => sum + c.n, 0);
-    assert.equal(count, expectedCounts[i], `level ${i + 1} sheep count`);
-    assert.ok(level.params.cohesion >= 0 && level.params.cohesion <= 1, `level ${i + 1} cohesion`);
-    if (i > 0) {
-      assert.ok(level.params.cohesion < LEVELS[i - 1].params.cohesion, `level ${i + 1} must be less cohesive`);
-    }
-  }
+    assert.equal(level.clusters.reduce((sum, c) => sum + c.n, 0), want, `level ${i + 1} sheep count`);
+    const coh = level.params.cohesion;
+    assert.ok(coh >= 0 && coh <= 1, `level ${i + 1} cohesion`);
+    if (i > 0) assert.ok(coh < LEVELS[i - 1].params.cohesion, `level ${i + 1} must be less cohesive`);
+  });
 });
 
 test('modes: free-roam applies flock count, cohesion and optional time limit', () => {
@@ -406,21 +401,16 @@ test('solvability: paper Pdrive autopilot wins every level (seeds 2024, 7)', () 
         limit: g.level.time,
         ms: Date.now() - t0,
       });
-      assert.equal(
-        g.status,
-        STATUS.WON,
-        `level ${g.level.id} ${g.level.name} seed ${seed} won (inPen ${g.metrics.inPen}/${g.required} at ${g.time.toFixed(1)}s)`,
-      );
+      const msg = `level ${g.level.id} ${g.level.name} seed ${seed} won (inPen ${g.metrics.inPen}/${g.required} at ${g.time.toFixed(1)}s)`;
+      assert.equal(g.status, STATUS.WON, msg);
     }
   }
   console.log('\n  solvability report:');
   for (const r of solvability) {
-    console.log(
-      `    L${r.level.padEnd(12)} seed ${String(r.seed).padEnd(5)} ${r.status} ${r.inPen}/${r.required} sheep  ${r.time}s / ${r.limit}s  (sim ${r.ms} ms)`,
-    );
+    const seed = String(r.seed).padEnd(5);
+    console.log(`    L${r.level.padEnd(12)} seed ${seed} ${r.status} ${r.inPen}/${r.required}  ${r.time}s / ${r.limit}s (${r.ms} ms)`);
   }
 });
-
 // ----------------------------------------------------- endless generation
 test('generator: the same seed always yields the same meadow', () => {
   for (const index of [5, 8, 13]) {
@@ -438,42 +428,46 @@ test('generator: levelAt falls through from authored to generated levels', () =>
   assert.ok(endless.time > 30 && endless.time <= 420, `time ${endless.time}`);
 });
 
+/** One generated field's fairness checks (corridor, obstacles, pen, mud). */
+function checkFairField(index, lv) {
+  const pen = lv.pen;
+  assert.ok(pen.x > 0 && pen.x + pen.w < lv.world.w, `index ${index}: pen out of bounds`);
+  assert.ok(pen.y > 0 && pen.y + pen.h < lv.world.h, `index ${index}: pen out of bounds`);
+  assert.equal(pen.gate.side, 'left', `index ${index}: gate must face the flock`);
+  assert.ok(pen.gate.width > 40 && pen.gate.width < pen.h, `index ${index}: gate width ${pen.gate.width}`);
+
+  let total = 0;
+  let cx = 0;
+  let cy = 0;
+  for (const c of lv.clusters) {
+    total += c.n;
+    cx += c.x;
+    cy += c.y;
+    assert.ok(c.x > 60 && c.x < lv.world.w * 0.45, `index ${index}: flock must start on the left`);
+    assert.ok(c.y > 60 && c.y < lv.world.h - 60, `index ${index}: flock out of bounds`);
+  }
+  assert.ok(total >= 14, `index ${index}: flock too small (${total})`);
+  cx /= lv.clusters.length;
+  cy /= lv.clusters.length;
+  const gate = { x: pen.x, y: pen.y + pen.h / 2 };
+
+  for (const o of lv.obstacles) {
+    assert.ok(o.x > 0 && o.x < lv.world.w && o.y > 0 && o.y < lv.world.h, `index ${index}: obstacle out of bounds`);
+    const inPenArea = o.x > pen.x - o.r && o.x < pen.x + pen.w + o.r && o.y > pen.y - o.r && o.y < pen.y + pen.h + o.r;
+    assert.ok(!inPenArea, `index ${index}: obstacle overlaps the pen`);
+    const d = distToSegment(o.x, o.y, cx, cy, gate.x, gate.y);
+    assert.ok(d > 260, `index ${index}: obstacle blocks the drive corridor (${d.toFixed(0)} units)`);
+    for (const m of lv.mud) {
+      const dx = (o.x - m.cx) / (m.rx + o.r);
+      const dy = (o.y - m.cy) / (m.ry + o.r);
+      assert.ok(dx * dx + dy * dy >= 1, `index ${index}: obstacle stands in a mud pond`);
+    }
+  }
+}
+
 test('generator: fields are fair — corridor clear, obstacles inside, pen valid', () => {
   for (let index = LEVELS.length; index < LEVELS.length + 12; index++) {
-    const lv = levelAt(index, 99);
-    const pen = lv.pen;
-    assert.ok(pen.x > 0 && pen.x + pen.w < lv.world.w, `index ${index}: pen out of bounds`);
-    assert.ok(pen.y > 0 && pen.y + pen.h < lv.world.h, `index ${index}: pen out of bounds`);
-    assert.equal(pen.gate.side, 'left', `index ${index}: gate must face the flock`);
-    assert.ok(pen.gate.width > 40 && pen.gate.width < pen.h, `index ${index}: gate width ${pen.gate.width}`);
-
-    let total = 0;
-    let cx = 0;
-    let cy = 0;
-    for (const c of lv.clusters) {
-      total += c.n;
-      cx += c.x;
-      cy += c.y;
-      assert.ok(c.x > 60 && c.x < lv.world.w * 0.45, `index ${index}: flock must start on the left`);
-      assert.ok(c.y > 60 && c.y < lv.world.h - 60, `index ${index}: flock out of bounds`);
-    }
-    assert.ok(total >= 14, `index ${index}: flock too small (${total})`);
-    cx /= lv.clusters.length;
-    cy /= lv.clusters.length;
-    const gate = { x: pen.x, y: pen.y + pen.h / 2 };
-
-    for (const o of lv.obstacles) {
-      assert.ok(o.x > 0 && o.x < lv.world.w && o.y > 0 && o.y < lv.world.h, `index ${index}: obstacle out of bounds`);
-      const inPenArea = o.x > pen.x - o.r && o.x < pen.x + pen.w + o.r && o.y > pen.y - o.r && o.y < pen.y + pen.h + o.r;
-      assert.ok(!inPenArea, `index ${index}: obstacle overlaps the pen`);
-      const d = distToSegment(o.x, o.y, cx, cy, gate.x, gate.y);
-      assert.ok(d > 260, `index ${index}: obstacle blocks the drive corridor (${d.toFixed(0)} units)`);
-      for (const m of lv.mud) {
-        const dx = (o.x - m.cx) / (m.rx + o.r);
-        const dy = (o.y - m.cy) / (m.ry + o.r);
-        assert.ok(dx * dx + dy * dy >= 1, `index ${index}: obstacle stands in a mud pond`);
-      }
-    }
+    checkFairField(index, levelAt(index, 99));
   }
 });
 
@@ -482,11 +476,8 @@ test('generator: the autopilot can win generated levels', () => {
     const g = new Game(index, { seed: 2024 });
     g.start();
     while (g.status === STATUS.PLAYING && g.time < g.level.time) g.update(DT, computeAutoInput(g));
-    assert.equal(
-      g.status,
-      STATUS.WON,
-      `endless index ${index} (${g.level.name}) won: inPen ${g.metrics.inPen}/${g.required} at ${g.time.toFixed(1)}s / ${g.level.time}s`,
-    );
+    const msg = `endless ${index} (${g.level.name}) won: ${g.metrics.inPen}/${g.required} at ${g.time.toFixed(1)}s`;
+    assert.equal(g.status, STATUS.WON, msg);
   }
 });
 
@@ -507,19 +498,7 @@ test('flow: an idle flock never self-pens on any level (dog is required)', () =>
     g.start();
     for (let n = 0; n < 60 * 60 && g.status === STATUS.PLAYING; n++) g.update(DT, {});
     assert.notEqual(g.status, STATUS.WON, `level ${g.level.id} ${g.level.name} self-penned with an idle dog`);
-    if (g.metrics.inPen >= g.required * 0.5) {
-      // CI-only diagnostics: this walk diverges per-platform (libm floats), so
-      // dump the end state to identify the entry path when it self-pens.
-      const pen = g.world.pen;
-      console.log(`\n  self-pen diagnostics: ${g.level.name} inPen ${g.metrics.inPen}/${g.required} pen ${JSON.stringify(pen)}`);
-      console.log(`  gate ${JSON.stringify(g.world.gatePoint)} fence ${g.world.fence.length} segs`);
-      for (const s of g.sheep) {
-        if (!inPen(pen, s.x, s.y)) continue;
-        console.log(
-          `    in (${s.x.toFixed(1)},${s.y.toFixed(1)}) penned=${s.penned} panic=${s.panic.toFixed(3)} mem=${(s.pressureMem || 0).toFixed(2)} h=${s.h.toFixed(2)}`,
-        );
-      }
-    }
+    if (g.metrics.inPen >= g.required * 0.5) dumpSelfPen(g);
     assert.ok(g.metrics.inPen < g.required * 0.5, `idle flock stays mostly out (inPen ${g.metrics.inPen}/${g.required})`);
   }
 });
@@ -585,7 +564,6 @@ test('pen: sheep clear the gate, reach separate rest spots and stop moving', () 
     assert.deepEqual([s.x, s.y], settled[i], `resting sheep ${s.id} was pushed around`);
   });
 });
-
 test('mud: viscosity slows the dog and exposes feedback state', () => {
   const level = { ...LEVELS[2], obstacles: [], pen: { x: 1400, y: 50, w: 60, h: 60 } };
   const world = createWorld(level);
@@ -641,16 +619,11 @@ test('dog: escapes a dead zone between two overlapping rocks', () => {
 test('sheep: a flock driven into a rock line flows around it, none pinned', () => {
   // Regression: dog on one side, rocks on the other used to leave sheep
   // grinding at the silhouette. Pre-steer carries them around the blocks.
+  const rocks = [500, 640, 780, 920, 1060].map((x, i) => ({ x, y: i % 2 ? 200 : 220, r: 60 }));
   const world = createWorld({
     ...BLOCK_FIELD,
     pen: { x: 1300, y: 950, w: 260, h: 200, gate: { side: 'left', width: 110 } },
-    obstacles: [
-      { x: 500, y: 220, r: 60 },
-      { x: 640, y: 200, r: 60 },
-      { x: 780, y: 220, r: 60 },
-      { x: 920, y: 200, r: 60 },
-      { x: 1060, y: 220, r: 60 },
-    ],
+    obstacles: rocks,
   });
   const rng = makeRng(7);
   const p = makeParams({});
@@ -677,8 +650,7 @@ test('assets: every file the manifest names exists on disk', () => {
   // The Pages build is driven by this manifest, and the v1 sprite names going
   // stale is exactly what broke the deploy — so the manifest is checked here.
   for (const [key, rel] of Object.entries({ ...ASSETS, ...SOUND_PATHS })) {
-    const file = path.join(ROOT, rel);
-    assert.ok(fs.existsSync(file), `asset '${key}' is missing: ${rel}`);
+    assert.ok(fs.existsSync(path.join(ROOT, rel)), `asset '${key}' is missing: ${rel}`);
   }
 });
 
@@ -764,11 +736,8 @@ test('dog life: the showcase tour walks every pose, then hands back to the FSM',
     // the queue also goes null on the very tick the tour hands back to 'stand'
     if (life.showQueue && life.pose !== order[order.length - 1]) order.push(life.pose);
   }
-  assert.deepEqual(
-    order,
-    ['stand', 'sit', 'look', 'sniff', 'scratch', 'clean', 'lie', 'sleep', 'sleep2', 'bark'],
-    `showcase order wrong: ${order.join(' -> ')}`,
-  );
+  const want = ['stand', 'sit', 'look', 'sniff', 'scratch', 'clean', 'lie', 'sleep', 'sleep2', 'bark'];
+  assert.deepEqual(order, want, `showcase order wrong: ${order.join(' -> ')}`);
   // the tour ends by returning to the normal idle FSM (pose 'stand', no queue)
   assert.equal(life.showQueue, null);
   assert.equal(life.pose, 'stand');
@@ -821,10 +790,10 @@ test('sheep life: a nearby dog gets a lying sheep back on its feet', () => {
   if (life.pose === 'lie') {
     life.disturbed();
     assert.equal(life.pose, 'look');
+  } else {
+    assert.ok(['graze', 'look'].includes(life.pose));
   }
-  assert.ok(['graze', 'look', 'lie'].includes(life.pose));
 });
-
 // ------------------------------------------------------------------- report
 console.log(`\n${passed} passed, ${failures.length} failed`);
 if (failures.length) {
