@@ -110,6 +110,17 @@ async function checkAnimationCadence(test, js) {
       for (const type of ['bird', 'mouse', 'butterfly']) {
         if (type === 'bird') ambient.spawnFlock(window.__ace.game.world);
         const c = ambient.critters.find((x) => x.type === type);
+        // Cadence is a property of a running mouse: park it away from the dog
+        // (fear would hide it) with a target far outside the 1 s window so it
+        // never arrives mid-measurement. Arrival has its own regression below.
+        if (type === 'mouse') {
+          c.hidden = 0;
+          c.x = window.__ace.game.dog.x + 400;
+          c.y = window.__ace.game.dog.y + 400;
+          c.tx = c.x + 600;
+          c.ty = c.y;
+          c.think = 999;
+        }
         const key = type + (type === 'butterfly' ? '_fly' : type === 'bird' ? '_fly' : '_run');
         const before = c.phase;
         for (let i = 0; i < 60; i++) ambient.update(1 / 60, window.__ace.game);
@@ -319,6 +330,53 @@ async function checkButterflyLifecycle(test, js) {
   });
 }
 
+async function checkMouseArrival(test, js) {
+  await test('a mouse arrives at its target, stops and never flips in place', async () => {
+    const r = await js(`const { Ambient } = await import('/src/render/ambient.js');
+      const world = { w: 800, h: 600 };
+      const ambient = new Ambient(71);
+      ambient.prepare(world);
+      ambient.flockTimer = 999;
+      const dog = { x: 400, y: 300 };
+      const game = { world, dog };
+      const c = ambient.critters.find((x) => x.type === 'mouse');
+      c.hidden = 0;
+      c.x = 100; c.y = 100;
+      c.home = { x: 100, y: 100 };
+      c.tx = 100; c.ty = 100;
+      c.think = 0.01;
+      let flips = 0;
+      let previousDir = c.dir;
+      let maxStep = 0;
+      let previous = { x: c.x, y: c.y };
+      let wasMoving = true;
+      let restPhase = null;
+      let phaseDriftAtRest = 0;
+      for (let i = 0; i < 60 * 6; i++) {
+        ambient.update(1 / 60, game);
+        if (c.dir !== previousDir) flips++;
+        previousDir = c.dir;
+        maxStep = Math.max(maxStep, Math.hypot(c.x - previous.x, c.y - previous.y));
+        previous = { x: c.x, y: c.y };
+        if (!c.moving) {
+          if (wasMoving) restPhase = c.phase;
+          else if (c.phase !== restPhase) phaseDriftAtRest++;
+        }
+        wasMoving = c.moving;
+      }
+      return { flips, maxStep, phaseDriftAtRest };`);
+    // 6 s of life: retargets every 1.2-3.4 s, so a handful of deliberate
+    // direction changes are expected — but nothing like the one-flip-per-tick
+    // ping-pong of the overshoot bug (hundreds).
+    assert(r.flips <= 8,
+      `mouse flipped ${r.flips} times in 6 s (overshoot ping-pong?)`);
+    assert(r.maxStep <= 120 * (1 / 60) + 0.5,
+      `mouse jumped ${r.maxStep.toFixed(2)} units in one frame`);
+    assert(r.phaseDriftAtRest === 0,
+      `run cycle advanced ${r.phaseDriftAtRest} ticks while the mouse stood still`);
+  });
+}
+
 export async function runLivingRenderChecks({ test, js }) {
   await checkDogPoses(test, js);
   await checkAnimationCadence(test, js);
@@ -326,4 +384,5 @@ export async function runLivingRenderChecks({ test, js }) {
   await checkBilateralGait(test, js);
   await checkAnatomicalScale(test, js);
   await checkButterflyLifecycle(test, js);
+  await checkMouseArrival(test, js);
 }
