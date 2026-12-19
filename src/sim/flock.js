@@ -159,6 +159,10 @@ function stepSheepHeading(ctx, i, dt) {
   sx += wall.x;
   sy += wall.y;
 
+  const obst = obstacleAvoidance(ctx, s);
+  sx += obst.x;
+  sy += obst.y;
+
   applyHeading(ctx, s, { x: sx, y: sy, dogX: dogTerm.x, dogY: dogTerm.y }, dt);
 }
 
@@ -429,6 +433,37 @@ function wallAvoidance(ctx, s) {
   else if (s.y > world.h - m) wy -= (s.y - (world.h - m)) / m;
   if (wx === 0 && wy === 0) return { x: 0, y: 0 };
   return { x: wx * Math.abs(wx) * p.wWall, y: wy * Math.abs(wy) * p.wWall };
+}
+
+/**
+ * Obstacle pre-steer: before a sheep ever touches a rock/tree it already slides
+ * around it (tangent aligned with its heading) instead of pressing into the
+ * block while the dog pushes from the far side. This is what keeps a sheep
+ * driven at a rock from grinding on it: the flee force aims at the rock, the
+ * tangential term carries the sheep around the silhouette.
+ */
+function obstacleAvoidance(ctx, s) {
+  const { world, p } = ctx;
+  let ax = 0;
+  let ay = 0;
+  for (let i = 0; i < world.obstacles.length; i++) {
+    const o = world.obstacles[i];
+    const dx = s.x - o.x;
+    const dy = s.y - o.y;
+    const d = Math.hypot(dx, dy) || 0.0001;
+    const reach = o.r + p.rSheep + p.obstBand;
+    if (d >= reach) continue;
+    const w = 1 - Math.max(0, d - o.r - p.rSheep) / p.obstBand;
+    let tx = -dy / d;
+    let ty = dx / d;
+    if (tx * Math.cos(s.h) + ty * Math.sin(s.h) < 0) {
+      tx = -tx;
+      ty = -ty;
+    }
+    ax += tx * w + (dx / d) * 0.6 * w;
+    ay += ty * w + (dy / d) * 0.6 * w;
+  }
+  return { x: ax * p.wObst, y: ay * p.wObst };
 }
 
 /**

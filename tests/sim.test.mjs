@@ -540,6 +540,76 @@ test('mud: viscosity slows the dog and exposes feedback state', () => {
   assert.ok(muddy.mudFactor < 1, 'dog has no mud state for splash feedback');
 });
 
+// ------------------------------------------------------------ obstacle steering
+const BLOCK_FIELD = {
+  ...LEVELS[0],
+  world: { w: 1600, h: 1200 },
+  obstacles: [{ x: 500, y: 500, r: 55 }],
+  clusters: [],
+};
+
+test('dog: steers around a rock to a target behind it instead of grinding', () => {
+  // Regression: the dog used to pin at the contact point forever (its course
+  // pointed through the rock, push-outs cancelled the movement each step).
+  const world = createWorld(BLOCK_FIELD);
+  const p = makeParams({});
+  const dog = createDog(300, 500);
+  for (let i = 0; i < 60 * 8; i++) stepDog(dog, world, p, DT, { target: { x: 800, y: 500 } });
+  const d = Math.hypot(dog.x - 800, dog.y - 500);
+  assert.ok(d < 40, `dog never reached the target behind the rock (dist=${d.toFixed(0)})`);
+});
+
+test('dog: escapes a dead zone between two overlapping rocks', () => {
+  // Regression: overlapping blocks make the two push-outs contradictory; the
+  // dog must slide along a block surface out of the wedge, not rub in place.
+  const world = createWorld({
+    ...BLOCK_FIELD,
+    obstacles: [
+      { x: 760, y: 500, r: 50 },
+      { x: 830, y: 500, r: 50 },
+    ],
+  });
+  const p = makeParams({});
+  const dog = createDog(795, 620);
+  for (let i = 0; i < 60 * 12; i++) stepDog(dog, world, p, DT, { target: { x: 795, y: 380 } });
+  const d = Math.hypot(dog.x - 795, dog.y - 380);
+  assert.ok(d < 60, `dog stuck in the rock wedge (dist to target=${d.toFixed(0)})`);
+});
+
+test('sheep: a flock driven into a rock line flows around it, none pinned', () => {
+  // Regression: dog on one side, rocks on the other used to leave sheep
+  // grinding at the silhouette. Pre-steer carries them around the blocks.
+  const world = createWorld({
+    ...BLOCK_FIELD,
+    pen: { x: 1300, y: 950, w: 260, h: 200, gate: { side: 'left', width: 110 } },
+    obstacles: [
+      { x: 500, y: 220, r: 60 },
+      { x: 640, y: 200, r: 60 },
+      { x: 780, y: 220, r: 60 },
+      { x: 920, y: 200, r: 60 },
+      { x: 1060, y: 220, r: 60 },
+    ],
+  });
+  const rng = makeRng(7);
+  const p = makeParams({});
+  const sheep = [];
+  for (let i = 0; i < 10; i++) sheep.push(createSheep(560 + i * 60, 330 + (i % 2) * 40, rng));
+  const dog = createDog(800, 560);
+  const grid = new Grid(Math.max(96, p.perception * 0.8));
+  const state = { world, sheep, dog, params: p, rng, grid };
+  for (let i = 0; i < 60 * 12; i++) {
+    stepDog(dog, world, p, DT, { target: { x: 800, y: 150 } });
+    stepFlock(state, DT);
+  }
+  for (const s of sheep) {
+    for (const o of world.obstacles) {
+      const d = Math.hypot(s.x - o.x, s.y - o.y);
+      assert.ok(d >= o.r + p.rSheep - 1.5, `sheep ${s.id} ended inside a rock (d=${d.toFixed(1)})`);
+    }
+    assert.ok(s.y > 430, `sheep ${s.id} never escaped the rock line (y=${s.y.toFixed(0)})`);
+  }
+});
+
 // ---------------------------------------------------------------- living world
 test('assets: every file the manifest names exists on disk', () => {
   // The Pages build is driven by this manifest, and the v1 sprite names going
