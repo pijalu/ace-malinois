@@ -43,6 +43,8 @@ const DOG_DWELL = {
   look: [2.0, 4.0],
   lie: [6.0, 12.0],
   sleep: [6.0, 14.0],
+  sleep2: [4.0, 9.0],
+  clean: [3.0, 6.0],
   scratch: [2.0, 3.0],
   sniff: [2.0, 4.0],
   bark: [0.32, 0.32],
@@ -57,7 +59,8 @@ const DOG_NEXT = {
   ],
   sit: [
     ['look', 3.5],
-    ['lie', 3.5],
+    ['lie', 3],
+    ['clean', 2],
     ['scratch', 2],
     ['stand', 1],
   ],
@@ -67,10 +70,22 @@ const DOG_NEXT = {
     ['lie', 2],
   ],
   lie: [
-    ['sleep', 7],
+    ['sleep', 5],
+    ['sleep2', 2.5],
     ['stand', 3],
   ],
-  sleep: [['stand', 1]],
+  sleep: [
+    ['sleep2', 2],
+    ['stand', 4],
+  ],
+  sleep2: [
+    ['sleep', 1.5],
+    ['stand', 3],
+  ],
+  clean: [
+    ['sit', 2.5],
+    ['stand', 2],
+  ],
   scratch: [['sit', 1]],
   sniff: [
     ['stand', 4],
@@ -79,10 +94,14 @@ const DOG_NEXT = {
   run: [['stand', 1]],
 };
 
+/** The whole idle repertoire, walked one pose at a time by the 'ooo' cheat. */
+const DOG_SHOWCASE = ['stand', 'sit', 'look', 'sniff', 'scratch', 'clean', 'lie', 'sleep', 'sleep2', 'bark'];
+
 /**
  * The Malinois' idle repertoire: stand, sit, look around, sniff, lie down,
- * sleep (twitching), scratch, plus a one-shot bark pose that returns to whatever
- * it was doing. Movement cancels any idle pose immediately.
+ * sleep (twitching) or doze with a hind foot in the air, groom itself, scratch,
+ * plus a one-shot bark pose that returns to whatever it was doing. Movement
+ * cancels any idle pose immediately.
  */
 export class DogLife {
   constructor(seed = 1) {
@@ -93,6 +112,9 @@ export class DogLife {
     this.prevPose = 'stand';
     this.barkTimer = 0;
     this.still = 0;
+    this.showQueue = null;
+    this.showHold = 0;
+    this.showTimer = 0;
   }
 
   /** One-shot bark pose (the game fires this when the dog actually barks). */
@@ -107,18 +129,59 @@ export class DogLife {
     this.dwell = this.rng.range(...DOG_DWELL[pose]);
   }
 
-  update(dt, speed) {
-    if (this.barkTimer > 0) {
-      this.barkTimer -= dt;
-      if (this.pose !== 'bark') {
-        this.prevPose = this.pose;
-        this.pose = 'bark';
-        this.timer = 0;
-      }
-      if (this.barkTimer > 0) return this.pose;
-      this.setPose(this.prevPose === 'bark' ? 'stand' : this.prevPose);
-      return this.pose;
+  /** Easter egg ('ooo' typed in game): tour every idle pose, `hold` s each. */
+  startShowcase(hold = 2.4) {
+    this.showQueue = DOG_SHOWCASE.slice();
+    this.showHold = hold;
+    this.showTimer = 0;
+    this.showNext();
+  }
+
+  /** Swap in the tour's next pose; a stopped tour hands control back to the FSM. */
+  showNext() {
+    if (!this.showQueue.length) {
+      this.showQueue = null;
+      this.setPose('stand');
+      return;
     }
+    this.force(this.showQueue.shift());
+    // force() reads DOG_DWELL, whose bark entry is 0.32 s; hold the pose for the
+    // full tour beat instead, or the FSM would cut it short.
+    this.dwell = this.showHold + 1;
+  }
+
+  /** One-shot bark window; returns true when the bark owns this tick. */
+  updateBark(dt) {
+    if (this.barkTimer <= 0) return false;
+    this.barkTimer -= dt;
+    if (this.pose !== 'bark') {
+      this.prevPose = this.pose;
+      this.pose = 'bark';
+      this.timer = 0;
+    }
+    if (this.barkTimer > 0) return true;
+    this.setPose(this.prevPose === 'bark' ? 'stand' : this.prevPose);
+    return true;
+  }
+
+  /** Advance the pose tour; returns true when the tour owns this tick. */
+  updateShowcase(dt, speed) {
+    if (!this.showQueue) return false;
+    if (speed > MOVE_ON) {
+      this.showQueue = null; // real movement outranks the tour
+      return false;
+    }
+    this.showTimer += dt;
+    if (this.showTimer >= this.showHold) {
+      this.showTimer = 0;
+      this.showNext();
+    }
+    return true;
+  }
+
+  update(dt, speed) {
+    if (this.updateBark(dt)) return this.pose;
+    if (this.updateShowcase(dt, speed)) return this.pose;
 
     if (speed > MOVE_ON) {
       this.still = 0;

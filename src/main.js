@@ -247,6 +247,12 @@ document.getElementById('bark-btn').addEventListener('pointerdown', (e) => {
 canvas.addEventListener('pointerdown', () => audio.unlock());
 
 // ------------------------------------------------------------------ main loop
+/** 'ooo' easter egg: tour the dog's whole idle repertoire while it stays put. */
+function startDogShowcase() {
+  if (!game || state.screen !== 'playing') return;
+  renderer.actors.lifeOf(game.dog, 'dog').startShowcase();
+}
+
 /** One-shot UI actions queued by the keyboard (r/p/m/h). */
 function applyKeyActions() {
   for (const a of input.takeActions()) {
@@ -254,6 +260,7 @@ function applyKeyActions() {
     else if (a === 'pause') onAction('pause');
     else if (a === 'metrics') state.showMetrics = !state.showMetrics;
     else if (a === 'assist') state.assist = !state.assist;
+    else if (a === 'showcase') startDogShowcase();
   }
 }
 

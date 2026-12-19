@@ -660,17 +660,22 @@ test('direction: hysteresis stops a wobbling heading from strobing the sheet', (
   assert.equal(st.sector, 1);
 });
 
-test('dog life: the idle repertoire covers sit, look, lie, sleep, scratch and sniff', () => {
-  const life = new DogLife(7);
+test('dog life: the idle repertoire covers every drawn pose', () => {
   const seen = new Set();
-  for (let i = 0; i < 60 * 240; i++) {
-    life.update(1 / 60, 0);
-    seen.add(life.pose);
+  // A single seeded walk can miss a rare pose when the transition table shifts;
+  // three fixed seeds make the union deterministic while keeping the walk real.
+  for (const seed of [7, 11, 23]) {
+    const life = new DogLife(seed);
+    for (let i = 0; i < 60 * 240; i++) {
+      life.update(1 / 60, 0);
+      seen.add(life.pose);
+    }
   }
-  for (const pose of ['sit', 'look', 'lie', 'sleep', 'scratch', 'sniff']) {
+  for (const pose of ['sit', 'look', 'lie', 'sleep', 'sleep2', 'clean', 'scratch', 'sniff']) {
     assert.ok(seen.has(pose), `dog never reached pose '${pose}' (saw ${[...seen].join(', ')})`);
   }
   // walking overrides any idle pose, and the dog settles through a stand
+  const life = new DogLife(7);
   life.update(1 / 60, 150);
   assert.equal(life.pose, 'run');
   for (let i = 0; i < 60; i++) life.update(1 / 60, 0);
@@ -686,6 +691,35 @@ test('dog life: a bark interrupts the idle pose, then returns to it', () => {
   assert.equal(life.pose, 'bark');
   for (let i = 0; i < 40; i++) life.update(1 / 60, 0);
   assert.equal(life.pose, before, 'the dog should return to what it was doing');
+});
+
+test('dog life: the showcase tour walks every pose, then hands back to the FSM', () => {
+  const life = new DogLife(5);
+  life.startShowcase(2.4);
+  const order = [life.pose];
+  for (let i = 0; i < 60 * 30 && life.showQueue; i++) {
+    life.update(1 / 60, 0);
+    // the queue also goes null on the very tick the tour hands back to 'stand'
+    if (life.showQueue && life.pose !== order[order.length - 1]) order.push(life.pose);
+  }
+  assert.deepEqual(
+    order,
+    ['stand', 'sit', 'look', 'sniff', 'scratch', 'clean', 'lie', 'sleep', 'sleep2', 'bark'],
+    `showcase order wrong: ${order.join(' -> ')}`,
+  );
+  // the tour ends by returning to the normal idle FSM (pose 'stand', no queue)
+  assert.equal(life.showQueue, null);
+  assert.equal(life.pose, 'stand');
+});
+
+test('dog life: movement cancels the showcase tour immediately', () => {
+  const life = new DogLife(5);
+  life.startShowcase(2.4);
+  life.update(1 / 60, 0);
+  assert.equal(life.pose, 'stand');
+  life.update(1 / 60, 150);
+  assert.equal(life.pose, 'run', 'movement must drop the dog into its run cycle');
+  assert.equal(life.showQueue, null, 'movement must clear the tour queue');
 });
 
 test('sheep life: a stationary flock grazes, looks up and lies down; panic drops it to run', () => {

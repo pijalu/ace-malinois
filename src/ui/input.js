@@ -14,6 +14,7 @@ export class Input {
     this.target = null; // world position the dog should run to
     this.barkQueued = false;
     this.actions = []; // one-shot UI actions: 'restart', 'pause', 'metrics', 'assist'
+    this.cheat = ''; // last few letter keys, for the 'ooo' pose-tour easter egg
     this.userZoom = 1;
     this.pinchStart = 0;
     this.pinchZoomStart = 1;
@@ -116,6 +117,11 @@ export class Input {
       else if (k === 'h') this.actions.push('assist');
       else {
         this.keys.add(k);
+        this.cheat = (this.cheat + k).slice(-3);
+        if (this.cheat === 'ooo') {
+          this.cheat = '';
+          this.actions.push('showcase');
+        }
         // Direct steering replaces pointer navigation; resuming it on keyup pulls the dog back.
         if (this.direction()) this.clearTarget();
       }
