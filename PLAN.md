@@ -80,7 +80,11 @@ P(t) = |(1/N) Σ unit(v_i)|            polarization  (0..1)
 10. **Local gate invitation**: recently panicked sheep within `penAttractRadius` of an
    open gate aim just inside it. The panic threshold and short range prevent an
    untouched idle flock from completing a level on its own.
-11. **Obstacle steering**: the dog's course bends around obstacles, fence and bounds
+11. **Pressure-gated entry**: the gate itself only admits sheep under dog pressure
+   (`penEntryPanic`, with `penEntryGrace` as a short memory after the panic decays);
+   the funnel tangent steers only pressured sheep. A calm flock brushing the fence
+   is no longer walked to the opening and self-penned (measured on Long Meadow).
+12. **Obstacle steering**: the dog's course bends around obstacles, fence and bounds
    before contact (`dogAvoidAhead`/`dogAvoidWeight`), and a stuck watchdog
    (`dogStuckTime`) slides it along the nearest block's tangent when push-outs still
    eat the movement — flipping sides when a slide stays blocked and pausing after

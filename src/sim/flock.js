@@ -124,6 +124,10 @@ function buildContext(state) {
 function stepSheepHeading(ctx, i, dt) {
   const { sheep, p } = ctx;
   const s = sheep[i];
+  // Pressure memory: recent dog fear keeps the gate (funnel + admission) open
+  // for a grace window after the panic itself has decayed away.
+  if (!s.penned && s.panic >= p.penEntryPanic) s.pressureMem = p.penEntryGrace;
+  else if (s.pressureMem > 0) s.pressureMem -= dt;
   if (s.penned) {
     stepPennedHeading(ctx, s, dt);
     return;
@@ -512,9 +516,10 @@ function integrateSheep(ctx, s, dt) {
 
   if (resolveObstacles(world, s, p.rSheep)) slideAroundObstacle(world, s, p);
   const fenceHit = resolveFence(world, s, p.rSheep, p.rSheep + p.fenceFunnel);
-  if (fenceHit && !s.penned) {
-    // Only free sheep funnel toward the gate; inside it would pull resters
-    // sideways off their slots whenever they approach the far fence.
+  const gateOpen = s.panic >= p.penEntryPanic || s.pressureMem > 0;
+  if (fenceHit && !s.penned && gateOpen) {
+    // Only pressured sheep funnel toward the gate: a calm flock brushing the
+    // fence would otherwise be walked to the opening and pen itself.
     const want = Math.atan2(fenceHit.ty, fenceHit.tx);
     s.h += angleDelta(want, s.h) * 0.6;
   }
@@ -523,11 +528,32 @@ function integrateSheep(ctx, s, dt) {
     s.h = slideHeading(boundNormal, s.h) + (rng() - 0.5) * 0.35;
   }
 
+  const wasPenned = s.penned;
   s.penned = inPen(world.pen, s.x, s.y);
+  if (s.penned && !wasPenned && !gateOpen) rejectCalmEntry(ctx, s);
   if (!s.penned) {
     s.resting = false;
     s.penAge = 0;
   }
+}
+
+/**
+ * The gate admits sheep only under pressure (same bar as penEntryPull): a calm
+ * sheep that drifts through the opening is placed back outside instead of
+ * volunteering into the pen — the dog has to earn every entry. Without this an
+ * idle flock that brushes the fence slowly self-pens (measured on the
+ * idle-flock flow test, Long Meadow).
+ */
+function rejectCalmEntry(ctx, s) {
+  const { world, p } = ctx;
+  const inward = GATE_INWARD[world.pen.gate.side] || GATE_INWARD.left;
+  s.x = world.gatePoint.x - inward.x * (p.rSheep + 1);
+  s.y = world.gatePoint.y - inward.y * (p.rSheep + 1);
+  s.penned = false;
+  s.resting = false;
+  s.penAge = 0;
+  const out = Math.atan2(-inward.y, -inward.x);
+  s.h += angleDelta(out, s.h) * 0.8;
 }
 
 /**

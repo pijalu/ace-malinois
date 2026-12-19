@@ -293,6 +293,26 @@ test('pen: a recently pressured sheep willingly turns through the open gate', ()
   assert.ok(s.penned && inPen(world.pen, s.x, s.y), `sheep missed the open gate at ${s.x.toFixed(1)},${s.y.toFixed(1)}`);
 });
 
+test('pen: a calm sheep cannot volunteer through the gate — only pressure admits', () => {
+  const level = { ...LEVELS[0], obstacles: [] };
+  // Twin runs, identical lane toward the gate: calm drift is rejected at the
+  // opening, dog-pressured panic walks straight through.
+  for (const panic of [0, 0.4]) {
+    const { world, sheep, state } = rig({ level, params: { noise: 0, calmWander: 0 } });
+    const s = createSheep(world.gatePoint.x - 85, world.gatePoint.y, makeRng(4), Math.PI);
+    s.panic = panic;
+    sheep.push(s);
+    state.dog.x = 40;
+    state.dog.y = 40;
+    step(state, 60 * 8);
+    if (panic === 0) {
+      assert.ok(!s.penned && !inPen(world.pen, s.x, s.y), `calm sheep self-penned at ${s.x.toFixed(1)},${s.y.toFixed(1)}`);
+    } else {
+      assert.ok(s.penned && inPen(world.pen, s.x, s.y), `pressured sheep was blocked at ${s.x.toFixed(1)},${s.y.toFixed(1)}`);
+    }
+  }
+});
+
 test('progression: a gentler opening grows across seven increasingly independent flocks', () => {
   const expectedCounts = [8, 14, 20, 28, 36, 44, 52];
   assert.ok(LEVELS.length >= expectedCounts.length, `only ${LEVELS.length} authored levels`);
@@ -468,11 +488,14 @@ test('flow: an idle flock never self-pens on any level (dog is required)', () =>
 test('flow: win requires the flock to be held inside the pen for holdTime', () => {
   const g = new Game(0, { seed: 12 });
   g.start();
-  // teleport every sheep into the pen centre — the hold timer must still apply
+  // teleport every sheep into the pen centre — the hold timer must still apply.
+  // They arrive as a just-driven flock: the pen gate admits only pressured
+  // sheep, so a teleported flock must carry the pressure it would have had.
   const c = penCentre(g.world.pen);
   g.sheep.forEach((s, i) => {
     s.x = c.x + ((i % 6) - 2.5) * 26;
     s.y = c.y + ((Math.floor(i / 6) % 4) - 1.5) * 26;
+    s.panic = 0.5;
   });
   g.update(DT, {});
   assert.equal(g.status, STATUS.PLAYING, 'not won after a single step');

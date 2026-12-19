@@ -47,6 +47,7 @@ export const DEFAULTS = {
   penAttractRadius: 150,
   penEntryPanic: 0.04, // recent dog pressure required; calm flocks never self-pen
   penEntryDepth: 36, // target just inside the gate, beyond the collision inset
+  penEntryGrace: 1.2, // seconds the gate stays open for a sheep already crossing
   pressure: 0.55, // positional overlap resolution strength
 
   // --- kinematics ---
