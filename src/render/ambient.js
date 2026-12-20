@@ -57,6 +57,7 @@ export class Ambient {
         vx: 0,
         vy: 0,
         phase: this.rng(),
+        moving: false,
         hidden: 0,
         think: this.rng.range(0.5, 2.5),
         dir: this.rng() < 0.5 ? -1 : 1,
@@ -141,7 +142,9 @@ export class Ambient {
     }
     for (const c of this.critters) {
       const cfg = CRITTERS[`${c.type}_${c.type === 'mouse' ? 'run' : 'fly'}`];
-      c.phase += dt * cfg.fps / cfg.frames;
+      // Mice own their phase in updateMouse: it only advances while they are
+      // actually scurrying, never while paused at a target or hiding.
+      if (c.type !== 'mouse') c.phase += dt * cfg.fps / cfg.frames;
       if (c.type === 'bird') this.updateBird(c, dt);
       else if (c.type === 'mouse') this.updateMouse(c, dt, game);
       else this.updateButterfly(c, dt);
@@ -179,12 +182,26 @@ export class Ambient {
     if (c.think <= 0) this.retargetMouse(c);
     const dx = c.tx - c.x;
     const dy = c.ty - c.y;
-    const d = Math.hypot(dx, dy) || 1;
+    const d = Math.hypot(dx, dy);
+    const step = MOUSE_SPEED * dt;
+    // Arrive instead of overshooting: without this the mouse ping-pongs
+    // around its target, flipping left/right every tick without moving.
+    if (d <= step) {
+      c.x = c.tx;
+      c.y = c.ty;
+      c.vx = 0;
+      c.vy = 0;
+      c.moving = false;
+      return;
+    }
     c.dir = dx < 0 ? -1 : 1;
+    c.moving = true;
     c.vx = (dx / d) * MOUSE_SPEED;
     c.vy = (dy / d) * MOUSE_SPEED;
     c.x += c.vx * dt;
     c.y += c.vy * dt;
+    const cfg = CRITTERS.mouse_run;
+    c.phase += dt * cfg.fps / cfg.frames;
   }
 
   retargetMouse(c) {

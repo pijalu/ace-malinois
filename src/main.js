@@ -17,6 +17,7 @@ const MAX_STEPS = 5;
 const GROUND_EFFECT_FRAME = 0.055;
 const DUST_MIN_SPEED = 130;
 const MUD_MIN_SPEED = 20;
+const QUIP_TTL = 4200; // matches maybeQuip's default line lifetime
 const STORAGE_KEY = 'ace.malinois.progress.v1';
 
 /**
@@ -247,6 +248,21 @@ document.getElementById('bark-btn').addEventListener('pointerdown', (e) => {
 canvas.addEventListener('pointerdown', () => audio.unlock());
 
 // ------------------------------------------------------------------ main loop
+/** 'ooo' easter egg: tour the dog's whole idle repertoire while it stays put. */
+function startDogShowcase() {
+  if (!game || state.screen !== 'playing') return;
+  // A live move order would outrank the tour on its first tick (the dog is
+  // often still coasting when the cheat is typed): drop it so the dog stops
+  // and the tour is actually visible.
+  input.clearTarget();
+  input.target = null;
+  renderer.actors.lifeOf(game.dog, 'dog').startShowcase();
+  // Say it out loud: without a visible acknowledgement the tour is easy to
+  // mistake for "nothing happened" (the idle poses are subtle at far zoom).
+  hud.setHint('Ace tours his repertoire — move him to stop it');
+  state.quipUntil = performance.now() + QUIP_TTL;
+}
+
 /** One-shot UI actions queued by the keyboard (r/p/m/h). */
 function applyKeyActions() {
   for (const a of input.takeActions()) {
@@ -254,6 +270,7 @@ function applyKeyActions() {
     else if (a === 'pause') onAction('pause');
     else if (a === 'metrics') state.showMetrics = !state.showMetrics;
     else if (a === 'assist') state.assist = !state.assist;
+    else if (a === 'showcase') startDogShowcase();
   }
 }
 
@@ -344,7 +361,7 @@ function tickQuips(dtRaw, now, snap) {
 }
 
 /** Show a quip on the hint line if its kind is off cooldown. */
-function maybeQuip(kind, now, ttl = 4200) {
+function maybeQuip(kind, now, ttl = QUIP_TTL) {
   const line = quipper.next(kind, now);
   if (!line) return false;
   hud.setHint(line);

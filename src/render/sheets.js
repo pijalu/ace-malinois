@@ -22,17 +22,38 @@ export const ANIM = {
       look: ['side'],
       lie: ['side'],
       sleep: ['side'],
+      sleep2: ['side'],
+      clean: ['side'],
       scratch: ['side'],
       sniff: ['side'],
       bark: ['side'],
     },
-    frames: { run: 6, stand: 4, sit: 4, look: 4, lie: 4, sleep: 4, scratch: 4, sniff: 4, bark: 3 },
-    fps: { run: 18, stand: 2.4, sit: 3.2, look: 3.2, lie: 2.4, sleep: 2.0, scratch: 7, sniff: 5, bark: 9 },
+    frames: { run: 6, stand: 4, sit: 4, look: 4, lie: 4, sleep: 4, sleep2: 4, clean: 4, scratch: 4, sniff: 4, bark: 3 },
+    fps: { run: 18, stand: 2.4, sit: 3.2, look: 3.2, lie: 2.4, sleep: 2.0, sleep2: 2.0, clean: 2.8, scratch: 7, sniff: 5, bark: 9 },
     height: 88,
-    // Most idle heights use the side run's dark ear/muzzle envelope. Sniff instead
-    // matches its visible body span: this sheet's head/body proportions made
-    // muzzle-only calibration produce an oversized torso (measured at 80).
-    heights: { stand: 84, look: 84, bark: 84, sit: 84, lie: 71, scratch: 80, sniff: 69, sleep: 62 },
+    // Cell heights preserve the original drawn scale, which the sprite pipeline
+    // normalizes per sheet (content into a 192px-tall cell): standing/sitting
+    // poses draw at ~77-78 world units against the sheep's ~56, run strides at
+    // ~80, folded poses lower (alert lie 61, grooming 61). The curled sleeps
+    // and the sniff are calibrated by the skeleton audit (tools/
+    // measure_pose_skeleton.py) against the run sheet's head alone: sleep/sleep2
+    // draw the same skull as run (a tight curl ~35 tall, ~60 wide; the doze
+    // with a hind foot in the air ~40 tall), and sniff is the standing dog
+    // posed head-down at the standing dog's own scale (51: its hunched
+    // silhouette is the withers, ~45 tall).
+    heights: {
+      run: 88,
+      stand: 84,
+      look: 84,
+      bark: 84,
+      sit: { side: 84, fq: 84, front: 83.1 },
+      lie: 71,
+      sleep: 40,
+      sleep2: 46,
+      clean: 69,
+      scratch: 79.6,
+      sniff: 51,
+    },
     ref: 235,
     bob: 3.2,
   },
@@ -83,6 +104,19 @@ export function resolveView(kind, pose, view) {
     if (available.includes(candidate)) return candidate;
   }
   return available[0];
+}
+
+/**
+ * Cell height (world units) for a pose. A pose may be one sheet (`lie`) or one
+ * sheet per view (`run`, `sit`) whose silhouettes differ, so heights hold either
+ * a number or a per-view map; `view` must already be resolved to an existing
+ * sheet (resolveView). Falls back to the pose's first view, then cfg.height.
+ */
+export function poseHeight(cfg, pose, view) {
+  const h = cfg.heights ? cfg.heights[pose] : undefined;
+  if (typeof h === 'number') return h;
+  if (h) return h[view] !== undefined ? h[view] : h[Object.keys(h)[0]];
+  return cfg.height;
 }
 
 /** Asset-manifest key for a sheet. */
