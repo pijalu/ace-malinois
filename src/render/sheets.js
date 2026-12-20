@@ -36,10 +36,11 @@ export const ANIM = {
     // poses draw at ~77-78 world units against the sheep's ~56, run strides at
     // ~80, folded poses lower (alert lie 61, grooming 61). The curled sleeps
     // and the sniff are calibrated by the skeleton audit (tools/
-    // measure_pose_skeleton.py) against the run sheet's head: sleep/sleep2
-    // draw the same skull as run at 42.3 (a tight curl ~36 tall, ~60 wide),
-    // and sniff is the standing dog posed head-down at the standing dog's
-    // own scale (58.2: its silhouette is the withers, ~50 tall).
+    // measure_pose_skeleton.py) against the run sheet's head alone: sleep/sleep2
+    // draw the same skull as run (a tight curl ~35 tall, ~60 wide; the doze
+    // with a hind foot in the air ~40 tall), and sniff is the standing dog
+    // posed head-down at the standing dog's own scale (51: its hunched
+    // silhouette is the withers, ~45 tall).
     heights: {
       run: 88,
       stand: 84,
@@ -47,11 +48,11 @@ export const ANIM = {
       bark: 84,
       sit: { side: 84, fq: 84, front: 83.1 },
       lie: 71,
-      sleep: 42.3,
-      sleep2: 42.3,
+      sleep: 40,
+      sleep2: 46,
       clean: 69,
       scratch: 79.6,
-      sniff: 58.2,
+      sniff: 51,
     },
     ref: 235,
     bob: 3.2,

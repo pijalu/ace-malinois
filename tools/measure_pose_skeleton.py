@@ -12,16 +12,18 @@ from an oversized one, so this script measures the parts that must not scale:
             block) and compared with the run sheet's same block. A curled dog
             folds its neck under its head, so sleep/sleep2 are boxed from the
             ear tips to the chin and compared with the run sheet's HEAD ALONE
-            (box RUN_HEAD): like-for-like. The sniff pose turns the head
-            ~70° down, which changes any bounding box, so its skull is the
-            diameter (largest point-to-point distance) of the solid black
-            ears+mask mass, a rotation-invariant size, compared with run's.
+            (box RUN_HEAD): like-for-like. The sniff pose turns its head
+            ~70° down, so its skull is the diameter (largest point-to-point
+            distance) of the solid black ears+mask mass — ear tips to nose,
+            i.e. the same skull length as the upright head alone — and it is
+            compared with run's HEAD ALONE as well. (Compared with the upright
+            head+neck block it let an oversized pasted head pass: measured.)
   torso   — inscribed-disc diameter of the alpha silhouette (the barrel of the
             ribcage, legs and head excluded by geometry: the disc can only sit
             inside the torso). Pose-invariant for the upright poses. The
             sniff pose is compared with the STAND sheet: it is the standing
-            dog posed head-down (tools/pose_sniff.py), and the disc in the
-            run/stand sheets includes the neck base where it meets the
+            dog posed head-down (an edit of the stand sheet), and the disc in
+            the run/stand sheets includes the neck base where it meets the
             shoulder — the lowered head carries that away, so comparing with
             run would demand a bigger dog AND a bigger skull at once.
   content — alpha bounding box; the width is the curled-pose invariant (a dog
@@ -59,8 +61,8 @@ SPRITES = os.path.join(ROOT, "assets", "sprites")
 # src/render/sheets.js (verified by tests/living-render.check.mjs).
 HEIGHTS = {
     "run": 88, "stand": 84, "look": 84, "bark": 84,
-    "sit": 84, "scratch": 79.6, "lie": 71, "sleep": 42.3,
-    "sleep2": 42.3, "clean": 69, "sniff": 58.2,
+    "sit": 84, "scratch": 79.6, "lie": 71, "sleep": 40,
+    "sleep2": 46, "clean": 69, "sniff": 51,
 }
 FRAMES = {"run": 6, "bark": 3}  # every other pose has 4 frames
 # Head box per pose [x0, y0, x1, y1] as fractions of the 192px cell; must
@@ -70,8 +72,8 @@ HEAD_REGIONS = {
     "look": (0.55, 0, 1, 0.60), "bark": (0.55, 0, 1, 0.60),
     "sit": (0.45, 0, 1, 0.60), "scratch": (0.45, 0, 1, 0.62),
     "lie": (0.50, 0, 1, 0.72), "clean": (0.45, 0.25, 1, 1),
-    # the box ends above the front paws' outline, which sits under the chin
-    "sleep": (0.50, 0, 1, 0.82), "sleep2": (0.50, 0, 1, 0.82),
+    # the right half only: the lifted hind leg of sleep2 lives in the left half
+    "sleep": (0.50, 0, 1, 1), "sleep2": (0.50, 0, 1, 1),
     # rotated head: the box only has to contain ears, mask and nose
     "sniff": (0.62, 0.25, 1, 1),
 }
@@ -211,11 +213,11 @@ def violations(rows: dict, sprites: str) -> list[str]:
         dev = rows[pose]["torso"] / against["torso"] - 1
         if abs(dev) > RIBCAGE_TOL:
             out.append(f"{pose} ribcage barrel {rows[pose]['torso']:.1f} vs {'stand' if pose == 'sniff' else 'run'} {against['torso']:.1f} ({dev:+.0%})")
-    for pose in UPRIGHT + ("sniff",):
+    for pose in UPRIGHT:
         dev = rows[pose]["head"] / ref["head"] - 1
         if abs(dev) > SKULL_TOL:
             out.append(f"{pose} skull {rows[pose]['head']:.1f} vs run {ref['head']:.1f} ({dev:+.0%})")
-    for pose in CURLED:
+    for pose in CURLED + ("sniff",):
         dev = rows[pose]["head"] / run_head - 1
         if abs(dev) > SKULL_TOL:
             out.append(f"{pose} skull {rows[pose]['head']:.1f} vs run head {run_head:.1f} ({dev:+.0%})")
@@ -237,7 +239,7 @@ def main() -> int:
     for r in rows.values():
         against = rows["stand"] if r["pose"] == "sniff" else ref
         dt = r["torso"] / against["torso"] - 1
-        dh = r["head"] / (run_head if r["pose"] in CURLED else ref["head"]) - 1
+        dh = r["head"] / (run_head if r["pose"] in CURLED or r["pose"] == "sniff" else ref["head"]) - 1
         print(f"{r['pose']:8s} {r['heights']:5.1f} {r['width']:6.1f} {r['height']:6.1f} "
               f"{r['torso']:6.1f} {dt:+6.0%} {r['head']:6.1f} {dh:+6.0%}")
     fails = violations(rows, sprites)

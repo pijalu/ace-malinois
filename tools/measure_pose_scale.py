@@ -41,8 +41,8 @@ SPRITES = os.path.join(ROOT, "assets", "sprites")
 # tests/living-render.check.mjs (checkAnatomicalScale).
 HEIGHTS = {
     "run": 88, "stand": 84, "look": 84, "bark": 84,
-    "sit": 84, "scratch": 79.6, "lie": 71, "sleep": 42.3,
-    "sleep2": 42.3, "clean": 69, "sniff": 58.2,
+    "sit": 84, "scratch": 79.6, "lie": 71, "sleep": 40,
+    "sleep2": 46, "clean": 69, "sniff": 51,
 }
 CELL_H = 192  # every processed sheet is normalised to this cell height
 

@@ -225,14 +225,18 @@ Solvability (seeded auto-dog, `tests/sim.test.mjs`): all seven levels win on see
   exchange the near/far shaded leads of frames 1–3, rear support swaps left/right, and
   the gathered frames retain low airborne paw clearance. Idle cell heights are
   calibrated by the skeleton audit (`tools/measure_pose_skeleton.py`, the same
-  arithmetic as the browser check): the skull (solid-black diameter, ±10% of the
-  run sheet's) and the ribcage (largest disc inscribed in the silhouette, ±15% of
-  run for the upright poses, of stand for the sniff) keep one animal across
-  poses, and the curled sleeps must fit in 80% of the standing dog's body span.
-  Sitting, lying and sleeping are therefore lower through anatomy rather than by
-  shrinking the dog. The sniff is not generated: `tools/pose_sniff.py` derives it
-  from the standing sheet (head rotated ~72° down on a redrawn neck), so the body
-  is the standing dog's at its own scale.
+  arithmetic as the browser check): the skull (the upright head+neck block
+  for the standing-family poses; for the curled sleeps and the head-down sniff
+  the skull length — ear tips to chin / nose — against the run sheet's head
+  alone, ±10%) and the ribcage (largest disc inscribed in the silhouette,
+  ±15% of run for the upright poses, of stand for the sniff) keep one animal
+  across poses, and the curled sleeps must fit in 80% of the standing dog's
+  body span. Sitting, lying and sleeping are therefore lower through anatomy
+  rather than by shrinking the dog. The sniff, sleep and sleep2 sheets are
+  reference edits (`generate_image` with the stand sheet / the previous sleep
+  sheet and the anatomy board as inputs) rather than free generations: free
+  sniff generations came back with a +27-42% torso, and a programmatically
+  composed sniff (head disc on a synthetic neck) read as a detached head.
   The old 4-drawing sheets had large pose deltas between frames
   (legs swinging across big angles) and the renderer snapped the phase back to frame 0
   whenever a sheep slowed — together with unstabilised view/mirror switching that was the
@@ -388,7 +392,8 @@ As built (sheet inventory, see `src/render/sheets.js` for the enforced table):
   the cell heights in `src/render/sheets.js` (`heights` + `poseHeight`) keep
   every pose at the size the shared table used to draw — standing/sitting ~77
   world units tall against the sheep's ~56, run strides ~79, folded poses lower
-  (alert lie 61, grooming 61), and the curled sleeps 37 tall / 61 wide.
+  (alert lie 61, grooming 61), the curled sleep 35 tall / 60 wide and the
+  hind-foot-up doze 40 tall / 59 wide.
 * Sheep: `run` (side/fq/front/bq/back, 6), `graze` (side/fq, 4), `look` (side, 4),
   `lie` (side, 4) — each in three coats.
 

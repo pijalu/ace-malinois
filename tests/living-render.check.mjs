@@ -71,17 +71,17 @@ async function checkDogPoses(test, js) {
     const stand = samples.find((s) => s.pose === 'stand' && s.sector === 0);
     const sniff = samples.find((s) => s.pose === 'sniff' && s.sector === 0);
     const lie = samples.find((s) => s.pose === 'lie' && s.sector === 0);
-    // The sniff sheet is the standing dog posed head-down (tools/pose_sniff.py)
-    // at the standing dog's own scale, so its silhouette tops out at the withers:
-    // on the stand sheet the back between the paws runs 100-120px against the
-    // 176px ear-tip height (0.57-0.68), and the sniff's 0.65 sits at the withers
-    // end. Lowering the muzzle swings the nose ~14 world units forward past the
-    // standing nose tip, so the span lands between stand's and lie's (the
-    // stretched-out lying dog is the longest pose).
-    assert(sniff.height > stand.height * 0.58 && sniff.height < stand.height * 0.72,
-      `sniffing dog withers height ${sniff.height.toFixed(1)} is not the standing dog's back height (${stand.height.toFixed(1)} x 0.58-0.72)`);
-    assert(sniff.width > stand.width && sniff.width <= lie.width,
-      `sniffing dog body span ${sniff.width.toFixed(1)} is not between stand ${stand.width.toFixed(1)} and lie ${lie.width.toFixed(1)}`);
+    // The sniff sheet is the standing dog posed head-down (an edit of the
+    // stand sheet) at the standing dog's own scale, so its silhouette tops
+    // out at the withers: on the stand sheet the back between the paws runs
+    // 100-120px against the 176px ear-tip height (0.57-0.68). The sniffing
+    // dog hunches, so its 0.58 sits at the low end of that range, and the
+    // muzzle goes down under the head rather than forward: the body span
+    // stays within 15% of the standing dog's.
+    assert(sniff.height > stand.height * 0.56 && sniff.height < stand.height * 0.68,
+      `sniffing dog withers height ${sniff.height.toFixed(1)} is not the standing dog's back height (${stand.height.toFixed(1)} x 0.56-0.68)`);
+    assert(Math.abs(sniff.width / stand.width - 1) <= 0.15,
+      `sniffing dog body span ${sniff.width.toFixed(1)} differs from stand (${stand.width.toFixed(1)})`);
     assert(lie.height < run.height * 0.85,
       `alert lying dog is too tall (${lie.height.toFixed(1)} vs run ${run.height.toFixed(1)})`);
     const sleep = samples.find((s) => s.pose === 'sleep' && s.sector === 0);
@@ -303,8 +303,8 @@ async function checkAnatomicalScale(test, js) {
     // rotated skull).
     const calibrated = {
       run: 46.75, stand: 46.6, look: 46.8, bark: 46.8, sit: 47.3,
-      scratch: 46.4, lie: 44.6, sleep: 30.18, sleep2: 27.54, clean: 49.2,
-      sniff: 32.74,
+      scratch: 46.4, lie: 44.6, sleep: 29.48, sleep2: 27.31, clean: 49.2,
+      sniff: 30.02,
     };
     for (const [pose, r] of Object.entries(poses)) {
       assert(r.frameRange <= 10, `${pose} head size changes ${r.frameRange.toFixed(1)}% across its frames`);
@@ -321,14 +321,18 @@ async function checkAnatomicalScale(test, js) {
  * disc inscribed in the alpha silhouette — legs and skull are too thin to host
  * it, so it can only sit in the torso), the skull and the alpha bounding box.
  * The skull is the dark-pixel bounding height inside the pose's head box;
- * sleep/sleep2 are boxed ear-tips-to-chin because a curled dog folds its neck
+ * sleep/sleep2 are boxed ear-tips-to-chin in the right half of the cell (the
+ * lifted hind leg lives in the left half) because a curled dog folds its neck
  * under its head, and the run sheet's head alone (RUN_HEAD) is measured the
  * same way for their reference. The sniff pose turns its head ~70° down, which
  * changes any bounding box, so its skull is the diameter of the solid black
  * ears+mask mass (a 2px opening drops the painted outlines), which does not
- * change with the head's orientation. tools/measure_pose_skeleton.py is the
- * offline twin of this arithmetic. Kept as a module-level script string so the
- * test itself stays within the function-size cap.
+ * change with the head's orientation: ear tips to nose is the same skull length
+ * as the upright head alone, so sniff is held to RUN_HEAD too (against the
+ * head+neck block an oversized pasted head passed: measured).
+ * tools/measure_pose_skeleton.py is the offline twin of this arithmetic. Kept
+ * as a module-level script string so the test itself stays within the
+ * function-size cap.
  */
 const SKELETON_PROBE = `const { ANIM, poseHeight } = await import('/src/render/sheets.js');
   const A = window.__ace.renderer.assets;
@@ -336,7 +340,7 @@ const SKELETON_PROBE = `const { ANIM, poseHeight } = await import('/src/render/s
     run: [0.55, 0, 1, 0.58], stand: [0.55, 0, 1, 0.60], look: [0.55, 0, 1, 0.60],
     bark: [0.55, 0, 1, 0.60], sit: [0.45, 0, 1, 0.60], scratch: [0.45, 0, 1, 0.62],
     lie: [0.50, 0, 1, 0.72], clean: [0.45, 0.25, 1, 1],
-    sleep: [0.50, 0, 1, 0.82], sleep2: [0.50, 0, 1, 0.82], sniff: [0.62, 0.25, 1, 1],
+    sleep: [0.50, 0, 1, 1], sleep2: [0.50, 0, 1, 1], sniff: [0.62, 0.25, 1, 1],
   };
   const runHead = [0.55, 0, 1, 0.40];
   const erode = (m, w, h) => {
@@ -462,7 +466,7 @@ async function checkSkeletonScale(test, js) {
         failures.push(`${pose} ribcage barrel ${r[pose].torso.toFixed(1)} vs run ${r.run.torso.toFixed(1)} (${(deviation * 100).toFixed(0)}%)`);
       }
     }
-    // Sniff is the standing dog posed head-down (tools/pose_sniff.py): its
+    // Sniff is the standing dog posed head-down (an edit of the stand sheet): its
     // barrel is compared with the stand sheet's, because the run/stand disc
     // includes the neck base where it meets the shoulder and the lowered head
     // carries that away — comparing with run would demand a bigger dog AND a
@@ -471,16 +475,17 @@ async function checkSkeletonScale(test, js) {
     if (Math.abs(sniffDeviation) > 0.15) {
       failures.push(`sniff ribcage barrel ${r.sniff.torso.toFixed(1)} vs stand ${r.stand.torso.toFixed(1)} (${(sniffDeviation * 100).toFixed(0)}%)`);
     }
-    // The skull is rigid in every pose: the upright poses and sniff against
-    // the run sheet's head+neck block / solid-mask diameter, the curled poses
-    // (neck folded under the head) against the run sheet's head alone.
-    for (const pose of [...UPRIGHT_POSES, 'sniff']) {
+    // The skull is rigid in every pose: the upright poses against the run
+    // sheet's head+neck block; the curled poses (neck folded under the head)
+    // and the head-down sniff (ear tips to nose) against the run sheet's head
+    // alone.
+    for (const pose of UPRIGHT_POSES) {
       const deviation = r[pose].head / r.run.head - 1;
       if (Math.abs(deviation) > 0.10) {
         failures.push(`${pose} skull ${r[pose].head.toFixed(1)} vs run ${r.run.head.toFixed(1)} (${(deviation * 100).toFixed(0)}%)`);
       }
     }
-    for (const pose of ['sleep', 'sleep2']) {
+    for (const pose of ['sleep', 'sleep2', 'sniff']) {
       const deviation = r[pose].head / r.runHead - 1;
       if (Math.abs(deviation) > 0.10) {
         failures.push(`${pose} skull ${r[pose].head.toFixed(1)} vs run head ${r.runHead.toFixed(1)} (${(deviation * 100).toFixed(0)}%)`);
