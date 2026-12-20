@@ -241,9 +241,9 @@ async function checkAnatomicalScale(test, js) {
         run: [0.55, 0, 1, 0.58], stand: [0.55, 0, 1, 0.60],
         look: [0.55, 0, 1, 0.60], bark: [0.55, 0, 1, 0.60],
         sit: [0.45, 0, 1, 0.60], scratch: [0.45, 0, 1, 0.62],
-        lie: [0.50, 0, 1, 0.72], sleep: [0.52, 0.15, 1, 1],
-        sleep2: [0.52, 0.15, 1, 1], clean: [0.45, 0.25, 1, 1],
-        sniff: [0.60, 0.35, 1, 1],
+        lie: [0.50, 0, 1, 0.72], sleep: [0.60, 0.15, 1, 1],
+        sleep2: [0.70, 0.20, 1, 0.85], clean: [0.45, 0.25, 1, 1],
+        sniff: [0.65, 0.35, 1, 1],
       };
       const out = {};
       for (const [pose, region] of Object.entries(regions)) {
@@ -280,13 +280,11 @@ async function checkAnatomicalScale(test, js) {
     // which is the anatomical-scale guarantee for the shared drawn scale.
     const calibrated = {
       run: 46.75, stand: 46.6, look: 46.8, bark: 46.8, sit: 47.3,
-      scratch: 46.4, lie: 44.6, sleep: 47.8, sleep2: 36.7, clean: 49.2,
+      scratch: 46.4, lie: 44.6, sleep: 44.4, sleep2: 45.6, clean: 49.2,
+      sniff: 44.2,
     };
     for (const [pose, r] of Object.entries(poses)) {
       assert(r.frameRange <= 10, `${pose} head size changes ${r.frameRange.toFixed(1)}% across its frames`);
-      // Sniff has different generated head/body proportions; its world scale is
-      // guarded by the full-body span regression in checkDogPoses instead.
-      if (pose === 'sniff') continue;
       const difference = Math.abs(r.worldHead / calibrated[pose] - 1) * 100;
       assert(difference <= 5,
         `${pose} head envelope ${r.worldHead.toFixed(2)} differs from its calibrated value ${calibrated[pose]} by ${difference.toFixed(1)}%`);
