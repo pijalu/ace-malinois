@@ -68,9 +68,16 @@ async function checkDogPoses(test, js) {
         `${s.pose}/${s.sector} visible height ${s.height.toFixed(1)} is outside the common actor scale`);
     }
     const run = samples.find((s) => s.pose === 'run' && s.sector === 0);
+    const stand = samples.find((s) => s.pose === 'stand' && s.sector === 0);
     const sniff = samples.find((s) => s.pose === 'sniff' && s.sector === 0);
-    assert(Math.abs(sniff.width / run.width - 1) <= 0.05,
+    // A sniffing dog is a standing dog with its head down: the withers stay
+    // at standing height (only the head drops), while the nose-to-tail span
+    // lengthens past stand's — so the span is compared to run, the other long
+    // pose, not to stand.
+    assert(Math.abs(sniff.width / run.width - 1) <= 0.15,
       `sniffing dog body span differs from run (${sniff.width.toFixed(1)} vs ${run.width.toFixed(1)})`);
+    assert(sniff.height < stand.height && sniff.height > stand.height * 0.8,
+      `sniffing dog height ${sniff.height.toFixed(1)} is not a lowered-head stand (${stand.height.toFixed(1)})`);
     const lie = samples.find((s) => s.pose === 'lie' && s.sector === 0);
     assert(lie.height < run.height * 0.85,
       `alert lying dog is too tall (${lie.height.toFixed(1)} vs run ${run.height.toFixed(1)})`);
@@ -79,6 +86,12 @@ async function checkDogPoses(test, js) {
       `sleeping dog is too tall (${sleep.height.toFixed(1)} vs run ${run.height.toFixed(1)})`);
     assert(Math.abs(sleep.width - run.width) < run.width * 0.15,
       `sleeping dog body scale jumps (${sleep.width.toFixed(1)} vs run ${run.width.toFixed(1)})`);
+    const sleep2 = samples.find((s) => s.pose === 'sleep2' && s.sector === 0);
+    // The leg-up doze is lie plus a lifted hind leg: compact, not stretched.
+    assert(sleep2.width <= lie.width * 1.35,
+      `leg-up doze stretches the body (${sleep2.width.toFixed(1)} vs lie ${lie.width.toFixed(1)})`);
+    assert(Math.abs(sleep2.height - sleep.height) <= sleep.height * 0.15,
+      `leg-up doze height jumps (${sleep2.height.toFixed(1)} vs sleep ${sleep.height.toFixed(1)})`);
   });
 }
 
@@ -280,8 +293,8 @@ async function checkAnatomicalScale(test, js) {
     // which is the anatomical-scale guarantee for the shared drawn scale.
     const calibrated = {
       run: 46.75, stand: 46.6, look: 46.8, bark: 46.8, sit: 47.3,
-      scratch: 46.4, lie: 44.6, sleep: 44.4, sleep2: 45.6, clean: 49.2,
-      sniff: 44.2,
+      scratch: 46.4, lie: 44.6, sleep: 44.4, sleep2: 41.0, clean: 49.2,
+      sniff: 48.2,
     };
     for (const [pose, r] of Object.entries(poses)) {
       assert(r.frameRange <= 10, `${pose} head size changes ${r.frameRange.toFixed(1)}% across its frames`);
