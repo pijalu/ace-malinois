@@ -223,11 +223,16 @@ Solvability (seeded auto-dog, `tests/sim.test.mjs`): all seven levels win on see
   sheet's airborne vertical offsets (flattening them caused a measured 48px head bounce).
   The regenerated Malinois keeps one head/torso scale through each gait: frames 4–6
   exchange the near/far shaded leads of frames 1–3, rear support swaps left/right, and
-  the gathered frames retain low airborne paw clearance. Idle cell heights are calibrated
-  against the side run's dark ear/muzzle envelope, so sitting, lying and sleeping are
-  lower through anatomy rather than by shrinking the dog. Sniff instead uses the side
-  run's visible body span (~105 world units): that sheet has different head/body
-  proportions, and muzzle-only calibration produced an oversized torso.
+  the gathered frames retain low airborne paw clearance. Idle cell heights are
+  calibrated by the skeleton audit (`tools/measure_pose_skeleton.py`, the same
+  arithmetic as the browser check): the skull (solid-black diameter, ±10% of the
+  run sheet's) and the ribcage (largest disc inscribed in the silhouette, ±15% of
+  run for the upright poses, of stand for the sniff) keep one animal across
+  poses, and the curled sleeps must fit in 80% of the standing dog's body span.
+  Sitting, lying and sleeping are therefore lower through anatomy rather than by
+  shrinking the dog. The sniff is not generated: `tools/pose_sniff.py` derives it
+  from the standing sheet (head rotated ~72° down on a redrawn neck), so the body
+  is the standing dog's at its own scale.
   The old 4-drawing sheets had large pose deltas between frames
   (legs swinging across big angles) and the renderer snapped the phase back to frame 0
   whenever a sheep slowed — together with unstabilised view/mirror switching that was the
@@ -381,9 +386,9 @@ As built (sheet inventory, see `src/render/sheets.js` for the enforced table):
   Pose heights preserve the original drawn scale, re-solved per sheet for the
   redrawn art: the pipeline normalizes each sheet's content to a 192px cell, so
   the cell heights in `src/render/sheets.js` (`heights` + `poseHeight`) keep
-  every pose at the size the shared table used to draw — standing/sitting ~78
-  world units against the sheep's ~56, run strides ~80, folded poses lower
-  (alert lie 63, dozing-with-foot 57, grooming 64, curled sleep 54).
+  every pose at the size the shared table used to draw — standing/sitting ~77
+  world units tall against the sheep's ~56, run strides ~79, folded poses lower
+  (alert lie 61, grooming 61), and the curled sleeps 37 tall / 61 wide.
 * Sheep: `run` (side/fq/front/bq/back, 6), `graze` (side/fq, 4), `look` (side, 4),
   `lie` (side, 4) — each in three coats.
 

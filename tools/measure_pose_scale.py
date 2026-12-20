@@ -15,7 +15,13 @@ centroid sits in the right half of the frame (the sheets face right). The
 black tail tip is on the left, and it is thin, so it never wins.
 
 Usage:
-  /tmp/venv-img/bin/python tools/measure_pose_scale.py [--json]
+    /tmp/venv-img/bin/python tools/measure_pose_scale.py [--json]
+
+Superseded for cross-pose scale by tools/measure_pose_skeleton.py (skull,
+ribcage and curled footprint, the arithmetic the browser skeleton audit uses):
+the dark-cluster head envelope is pose-dependent (upright poses include the
+neck, the curled head is ear tips to chin, the sniff skull is rotated), so
+this script's numbers are a per-pose pin, not a cross-pose equality.
 """
 from __future__ import annotations
 
@@ -35,8 +41,8 @@ SPRITES = os.path.join(ROOT, "assets", "sprites")
 # tests/living-render.check.mjs (checkAnatomicalScale).
 HEIGHTS = {
     "run": 88, "stand": 84, "look": 84, "bark": 84,
-    "sit": 84, "scratch": 79.6, "lie": 71, "sleep": 62,
-    "sleep2": 62.9, "clean": 69, "sniff": 81.1,
+    "sit": 84, "scratch": 79.6, "lie": 71, "sleep": 42.3,
+    "sleep2": 42.3, "clean": 69, "sniff": 58.2,
 }
 CELL_H = 192  # every processed sheet is normalised to this cell height
 

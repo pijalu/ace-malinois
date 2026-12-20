@@ -34,10 +34,12 @@ export const ANIM = {
     // Cell heights preserve the original drawn scale, which the sprite pipeline
     // normalizes per sheet (content into a 192px-tall cell): standing/sitting
     // poses draw at ~77-78 world units against the sheep's ~56, run strides at
-    // ~80, folded poses lower (alert lie 63, dozing-with-foot 57, grooming 64,
-    // curled sleep 54). The redrawn sheets' cells (sit front, scratch, sleep2,
-    // clean) were re-solved from their measured content height so they land on
-    // the same drawn size as the sheets they replaced.
+    // ~80, folded poses lower (alert lie 61, grooming 61). The curled sleeps
+    // and the sniff are calibrated by the skeleton audit (tools/
+    // measure_pose_skeleton.py) against the run sheet's head: sleep/sleep2
+    // draw the same skull as run at 42.3 (a tight curl ~36 tall, ~60 wide),
+    // and sniff is the standing dog posed head-down at the standing dog's
+    // own scale (58.2: its silhouette is the withers, ~50 tall).
     heights: {
       run: 88,
       stand: 84,
@@ -45,11 +47,11 @@ export const ANIM = {
       bark: 84,
       sit: { side: 84, fq: 84, front: 83.1 },
       lie: 71,
-      sleep: 62,
-      sleep2: 62.9,
+      sleep: 42.3,
+      sleep2: 42.3,
       clean: 69,
       scratch: 79.6,
-      sniff: 81.1,
+      sniff: 58.2,
     },
     ref: 235,
     bob: 3.2,
