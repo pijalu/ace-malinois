@@ -21,3 +21,8 @@ node_modules/
 _site/
 # local visual-review artifacts; canonical review shots remain tracked
 screenshots/review/
+# generated evidence from the pose skeleton audit (tools/measure_pose_skeleton.py)
+# and the ooo-tour screenshot harness; logs and frames are reproducible, not source
+screenshots/*.log
+screenshots/skeleton/
+screenshots/tour-final/
